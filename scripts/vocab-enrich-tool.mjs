@@ -11,6 +11,9 @@
  *   1) split    把后台导出的 JSON 或历史 .txt 词表切成若干小批次，便于贴给大模型批量打标。
  *   2) validate 逐条强校验 AI 打标结果（必填字段 / 考频层级 / 搭配 / 词形 / 例句挖空题），
  *               统计三档占比、检测重词；通过后可输出可直接粘贴到管理后台的标准 JSON。
+ *   3) compare  五级归一化阶梯对账：后台导出词库 JSON × 离线手册 master JSON，
+ *               输出四桶结果（已存在匹配 / 假缺失已归一 / 真新增 / 人工复核清单），
+ *               见 docs/HANDBOOK-2027-INTEGRATION-PLAN.md §3.3。
  *
  * 语义与后台保持一致：
  *   - TIER_ALIAS_MAP 别名表与 src/lib/vocab-schema.ts 同源（脚本内嵌副本，保持独立零依赖）。
@@ -20,6 +23,7 @@
  * 用法：
  *   node scripts/vocab-enrich-tool.mjs split <input.txt|json> [--batch 50] [--out ./tmp-batches]
  *   node scripts/vocab-enrich-tool.mjs validate <fileOrDir> [--merge merged-import.json]
+ *   node scripts/vocab-enrich-tool.mjs compare <library.json> <master.json> [--out report.json] [--max-dist 1]
  *   node scripts/vocab-enrich-tool.mjs --help
  *
  * 退出码：0 = 成功；1 = 校验失败 / 参数或 IO 错误。
@@ -610,6 +614,35 @@ function cmdValidate(positional, flags) {
     if (duplicates.length > 20) console.log(`  ...另有 ${duplicates.length - 20} 个重复词`);
   }
 
+  // 非阻断告警（工具链增强建议 ②）：模板占位符 / high 档扩展全空
+  const warnings = [];
+  entries.forEach((entry, index) => {
+    const word = toTrimmedString(pickRaw(entry, FIELD_ALIASES.w)) || '(未知词)';
+    const where = `第 ${index + 1} 条 (${word})`;
+    const colArr = coerceArray(pickRaw(entry, FIELD_ALIASES.col));
+    if (Array.isArray(colArr)) {
+      colArr.forEach((item, i) => {
+        const en = toTrimmedString(item?.en);
+        if (en && /(sb\.|sth\.|=)/.test(en)) {
+          warnings.push(`${where}: col 第 ${i + 1} 项 "${en}" 含模板占位符（sb./sth./=），建议清洗或降 mid 免孤立拼写`);
+        }
+      });
+    }
+    const tier = parseTierStrict(pickRaw(entry, FIELD_ALIASES.t));
+    const exqArr = coerceArray(pickRaw(entry, FIELD_ALIASES.exq));
+    const wfArr = coerceArray(pickRaw(entry, FIELD_ALIASES.wf));
+    const hasExq = Array.isArray(exqArr) && exqArr.length > 0;
+    const hasCol = Array.isArray(colArr) && colArr.length > 0;
+    const hasWf = Array.isArray(wfArr) && wfArr.length > 0;
+    if (tier === 'high' && !hasExq && !hasCol && !hasWf) {
+      warnings.push(`${where}: t=high 但 exq/col/wf 全空（深度复习降级风险）`);
+    }
+  });
+  console.log(`-- 非阻断告警（不影响退出码）--`);
+  console.log(`  告警条数: ${warnings.length}`);
+  for (const wmsg of warnings.slice(0, 20)) console.log(`  ⚠ ${wmsg}`);
+  if (warnings.length > 20) console.log(`  ...另有 ${warnings.length - 20} 条告警未显示`);
+
   if (problems.length > 0) {
     console.log(`-- 校验结果：未通过（${problems.length} 个问题）--`);
     for (const problem of problems.slice(0, 50)) console.log(`  ✘ ${problem}`);
@@ -632,6 +665,208 @@ function cmdValidate(positional, flags) {
   console.log(`合并输出  : ${mergePath}`);
   console.log(`输出词数  : ${reread.length}（回读校验通过）`);
   console.log('导入方式  : 管理后台「批量导入」粘贴本文件内容，且【不要勾选】“清空现有单词”。');
+  return 0;
+}
+
+// ===========================================================================
+// 子命令：compare — 五级归一化阶梯对账（HANDBOOK-2027-INTEGRATION-PLAN §3.3）
+// ===========================================================================
+
+/** ③ 剥离括号注释：(pl. ...) / (AmE ...) / (be) 等括号及其内容 */
+function stripParenAnnotations(word) {
+  return word.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** ④ 标点与变体归一：省略号（... / …）统一空格占位、弯引号转直引号；斜杠变体拆成多个候选 */
+function punctVariants(word) {
+  let s = word.replace(/…/g, '...');
+  s = s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
+  s = s.replace(/\.{3,}/g, ' ');
+  s = s.replace(/\s+/g, ' ').trim();
+  const parts = s.split('/').map((p) => p.trim()).filter(Boolean);
+  return parts.length > 1 ? parts : [s];
+}
+
+/** ⑤ 连字符-空格等价变体 */
+function hyphenSpaceVariant(word) {
+  return word.replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** Levenshtein 距离；超过 cap 提前返回 cap + 1（只关心 ≤ cap 的命中） */
+function editDistance(a, b, cap) {
+  if (a === b) return 0;
+  const m = a.length;
+  const n = b.length;
+  if (Math.abs(m - n) > cap) return cap + 1;
+  let prev = new Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    const cur = new Array(n + 1);
+    cur[0] = i;
+    let rowMin = cur[0];
+    for (let j = 1; j <= n; j++) {
+      cur[j] = Math.min(
+        prev[j] + 1,
+        cur[j - 1] + 1,
+        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+      if (cur[j] < rowMin) rowMin = cur[j];
+    }
+    if (rowMin > cap) return cap + 1;
+    prev = cur;
+  }
+  return prev[n];
+}
+
+/** 词库条目的阶梯键索引（①–⑤ 逐级 Map，命中即停） */
+function buildLibraryIndex(entries) {
+  const idx1 = new Map(); // ① 精确（原样）
+  const idx2 = new Map(); // ② lower + trim
+  const idx3 = new Map(); // ③ 剥离括号注释后 lower
+  const idx4 = new Map(); // ④ 标点/变体归一后（多候选）
+  const idx5 = new Map(); // ⑤ 连字符-空格等价后（多候选）
+  entries.forEach((entry) => {
+    const raw = toTrimmedString(pickRaw(entry, FIELD_ALIASES.w));
+    if (!raw) return;
+    if (!idx1.has(raw)) idx1.set(raw, entry);
+    const l2 = raw.toLowerCase();
+    if (!idx2.has(l2)) idx2.set(l2, entry);
+    const stripped = stripParenAnnotations(raw);
+    const l3 = stripped.toLowerCase();
+    if (!idx3.has(l3)) idx3.set(l3, entry);
+    for (const v of punctVariants(stripped)) {
+      const key = v.toLowerCase();
+      if (!idx4.has(key)) idx4.set(key, entry);
+      for (const h of [key, hyphenSpaceVariant(key)]) {
+        if (!idx5.has(h)) idx5.set(h, entry);
+      }
+    }
+  });
+  return { idx1, idx2, idx3, idx4, idx5 };
+}
+
+/** 手册词条按阶梯匹配词库索引：返回 { bucket, level, libraryWord, via } */
+function matchMasterEntry(masterRawWord, index, cap) {
+  const raw = masterRawWord.trim();
+  const hit1 = index.idx1.get(raw);
+  if (hit1) return { bucket: 'matched', level: 1, libraryWord: hit1, via: 'exact' };
+
+  const l2 = raw.toLowerCase();
+  const hit2 = index.idx2.get(l2);
+  if (hit2) return { bucket: 'normalized', level: 2, libraryWord: hit2, via: 'lower+trim' };
+
+  const stripped = stripParenAnnotations(raw);
+  const l3 = stripped.toLowerCase();
+  const hit3 = index.idx3.get(l3);
+  if (hit3) return { bucket: 'normalized', level: 3, libraryWord: hit3, via: 'strip-paren' };
+
+  const puncts = punctVariants(stripped).map((v) => v.toLowerCase());
+  for (const v of puncts) {
+    const hit4 = index.idx4.get(v);
+    if (hit4) return { bucket: 'normalized', level: 4, libraryWord: hit4, via: 'punct-variant' };
+  }
+
+  // ⑤ 连字符-空格等价 + 编辑距离兜底 → 人工复核清单
+  for (const v of puncts) {
+    const hit5 = index.idx5.get(v) || index.idx5.get(hyphenSpaceVariant(v));
+    if (hit5) return { bucket: 'review', level: 5, libraryWord: hit5, via: 'hyphen-space' };
+  }
+  const base = puncts[0] ?? '';
+  for (const [libWord, entry] of index.idx5) {
+    const d = editDistance(base, libWord, cap);
+    if (d <= cap) return { bucket: 'review', level: 5, libraryWord: entry, via: `edit-distance=${d}` };
+  }
+
+  return { bucket: 'new', level: 0, libraryWord: null, via: 'no-hit' };
+}
+
+function cmdCompare(positional, flags) {
+  const libraryPath = positional[0];
+  const masterPath = positional[1];
+  if (!libraryPath || !masterPath) {
+    fail('compare 缺少输入参数。用法: node scripts/vocab-enrich-tool.mjs compare <library.json> <master.json> [--out report.json] [--max-dist 1]');
+  }
+
+  const capRaw = flags['max-dist'] ?? flags.maxDist ?? flags.maxDistance ?? '1';
+  const cap = Number.parseInt(String(capRaw), 10);
+  if (!Number.isFinite(cap) || cap < 0 || cap > 3) {
+    fail(`--max-dist 非法: ${capRaw}（应为 0–3 的整数，默认 1）`);
+  }
+
+  const libAbs = path.resolve(libraryPath);
+  const masterAbs = path.resolve(masterPath);
+  for (const p of [libAbs, masterAbs]) {
+    if (!fs.existsSync(p)) fail(`输入文件不存在: ${p}`);
+  }
+
+  const libParsed = parseVocabSource(fs.readFileSync(libAbs, 'utf8'), libAbs);
+  const masterParsed = parseVocabSource(fs.readFileSync(masterAbs, 'utf8'), masterAbs);
+  if (libParsed.entries.length === 0) fail(`词库文件没有可解析的词条: ${libAbs}`);
+  if (masterParsed.entries.length === 0) fail(`master 文件没有可解析的词条: ${masterAbs}`);
+
+  const index = buildLibraryIndex(libParsed.entries);
+
+  const buckets = { matched: [], normalized: [], review: [], fresh: [] };
+  masterParsed.entries.forEach((entry) => {
+    const masterWord = toTrimmedString(pickRaw(entry, FIELD_ALIASES.w));
+    if (!masterWord) return;
+    const res = matchMasterEntry(masterWord, index, cap);
+    const libraryWordRaw = res.libraryWord
+      ? toTrimmedString(pickRaw(res.libraryWord, FIELD_ALIASES.w))
+      : null;
+    if (res.bucket === 'new') {
+      buckets.fresh.push(entry);
+      return;
+    }
+    const record = {
+      master_w: masterWord,
+      library_w: libraryWordRaw, // 回写沿用库内原值（承接 P1-1 不裂条）
+      level: res.level,
+      via: res.via,
+    };
+    if (res.bucket === 'matched') buckets.matched.push(record);
+    else if (res.bucket === 'normalized') buckets.normalized.push(record);
+    else buckets.review.push(record);
+  });
+
+  const outPath = path.resolve(String(flags.out ?? flags.o ?? './tmp-handbook/compare-report.json'));
+  const report = {
+    generated_at: new Date().toISOString(),
+    library_file: libAbs,
+    master_file: masterAbs,
+    max_edit_distance: cap,
+    counts: {
+      library: libParsed.entries.length,
+      master: masterParsed.entries.length,
+      matched: buckets.matched.length,
+      normalized: buckets.normalized.length,
+      review: buckets.review.length,
+      fresh: buckets.fresh.length,
+    },
+    buckets,
+  };
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+
+  console.log('== vocab-enrich-tool compare ==');
+  console.log(`词库文件  : ${libAbs} (${libParsed.entries.length} 词)`);
+  console.log(`master    : ${masterAbs} (${masterParsed.entries.length} 词)`);
+  console.log(`编辑距离  : ≤ ${cap}`);
+  console.log('-- 四桶结果 --');
+  console.log(`  已存在匹配  : ${buckets.matched.length}`);
+  console.log(`  假缺失已归一: ${buckets.normalized.length}`);
+  console.log(`  人工复核清单: ${buckets.review.length}`);
+  console.log(`  真新增      : ${buckets.fresh.length}`);
+  const sample = (label, list, pick) => {
+    if (list.length === 0) return;
+    console.log(`  -- ${label}（前 ${Math.min(10, list.length)} 条）--`);
+    for (const item of list.slice(0, 10)) console.log(`    ${pick(item)}`);
+  };
+  sample('已存在匹配', buckets.matched, (r) => `"${r.master_w}" = 库内 "${r.library_w}"`);
+  sample('假缺失已归一', buckets.normalized, (r) => `手册 "${r.master_w}" → 库内 "${r.library_w}" (L${r.level} ${r.via})`);
+  sample('人工复核', buckets.review, (r) => `手册 "${r.master_w}" ↔ 库内 "${r.library_w}" (${r.via})`);
+  sample('真新增', buckets.fresh, (r) => `"${toTrimmedString(pickRaw(r, FIELD_ALIASES.w))}"`);
+  console.log(`报告输出  : ${outPath}`);
   return 0;
 }
 
@@ -662,9 +897,20 @@ function printUsage() {
             - col 每项须同时含非空 en 与 cn
             - wf 每项须同时含非空 form 与 label
             - exq 每项 type ∈ {context, transform, collocation}，sentence 须含 ___ 挖空槽，answer 非空
+            - 非阻断告警：col[].en 含 sb./sth./= 模板占位符；t=high 且 exq/col/wf 全空
             选项：
               --merge FILE  全部通过后输出可直接粘贴到管理后台导入的标准 JSON
                           （导入时不要勾选“清空现有单词”）
+
+  compare   五级归一化阶梯对账（HANDBOOK-2027-INTEGRATION-PLAN §3.3）：
+            后台导出词库 JSON × 离线手册 master JSON，命中即停，输出四桶：
+            已存在匹配 / 假缺失已归一 / 真新增 / 人工复核清单；
+            回写 w 一律沿用库内原值（防 ON CONFLICT 裂条）。
+            阶梯：① 精确 → ② lower+trim → ③ 剥离括号注释 →
+                  ④ 省略号/斜杠/弯直引号归一 → ⑤ 连字符-空格等价 + 编辑距离兜底。
+            选项：
+              --out FILE     四桶报告 JSON 输出路径，默认 ./tmp-handbook/compare-report.json
+              --max-dist N   编辑距离上限（0–3），默认 1
 
 退出码：0 成功；1 校验失败或参数/IO 错误。`);
 }
@@ -688,8 +934,10 @@ function main(argv) {
       return cmdSplit(positional.slice(1), flags);
     case 'validate':
       return cmdValidate(positional.slice(1), flags);
+    case 'compare':
+      return cmdCompare(positional.slice(1), flags);
     default:
-      fail(`未知子命令 "${command}"。可用子命令: split / validate（用 --help 查看完整用法）`);
+      fail(`未知子命令 "${command}"。可用子命令: split / validate / compare（用 --help 查看完整用法）`);
   }
 }
 

@@ -103,3 +103,10 @@ gh-token.txt
 
 .coze-logs
 .cozeproj/reduction
+
+# 手册扫描件与离线整理临时目录（阶段 0 防护，见 docs/HANDBOOK-2027-INTEGRATION-PLAN.md 阶段 0 ②）
+# 48.7 MB PDF 与样图 JPG 只留本机，整理验收完毕后可直接删除
+*.pdf
+导出页面自 *.jpg
+tmp-handbook/
+tmp-batches/
