@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS vocab_words (
 
 CREATE INDEX IF NOT EXISTS idx_vocab_semester_id ON vocab_words(semester_id);
 CREATE INDEX IF NOT EXISTS idx_vocab_word ON vocab_words(word);
+-- 唯一约束：同一分类内单词不重复（跨分类允许同词；一词多义合并进 meaning 字段，用分号分隔）
+CREATE UNIQUE INDEX IF NOT EXISTS idx_vocab_semester_word ON vocab_words(semester_id, word);
 
 -- 4. 创建用户进度表
 CREATE TABLE IF NOT EXISTS user_progress (

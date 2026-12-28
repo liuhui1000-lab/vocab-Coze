@@ -42,7 +42,7 @@ export async function GET(request: Request) {
       }
 
       const result = await db
-        .prepare('SELECT id, username, is_admin, created_at, last_login_at FROM users ORDER BY id ASC')
+        .prepare("SELECT id, username, is_admin, created_at, last_login_at FROM users WHERE username NOT LIKE 'anon:%' ORDER BY id ASC")
         .all();
 
       return NextResponse.json({ 

@@ -104,10 +104,16 @@ export async function POST(request: Request) {
 
     for (const word of validWords) {
       try {
+        // ON CONFLICT：同分类同名词条已存在时刷新内容（重复导入幂等，不再产生重复行）
         await db
           .prepare(`
             INSERT INTO vocab_words (semester_id, word, phonetic, meaning, example_en, example_cn, "order")
             VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(semester_id, word) DO UPDATE SET
+              phonetic = excluded.phonetic,
+              meaning = excluded.meaning,
+              example_en = excluded.example_en,
+              example_cn = excluded.example_cn
           `)
           .bind(
             word.semester_id,

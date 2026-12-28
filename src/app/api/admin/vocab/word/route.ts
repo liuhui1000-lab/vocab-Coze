@@ -48,6 +48,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: '分类不存在' }, { status: 404 });
     }
 
+    // 查重：同一分类内不允许同名单词（唯一索引兜底，这里给出友好提示）
+    const dup = await db
+      .prepare('SELECT id FROM vocab_words WHERE semester_id = ? AND word = ?')
+      .bind(semesterId, word.word)
+      .first();
+
+    if (dup) {
+      return NextResponse.json({ error: `该分类下已存在单词 "${word.word}"` }, { status: 409 });
+    }
+
     // 获取当前最大order
     const maxOrderResult = await db
       .prepare('SELECT MAX("order") as max_order FROM vocab_words WHERE semester_id = ?')
@@ -117,6 +127,25 @@ export async function PUT(request: Request) {
 
     if (!existing) {
       return NextResponse.json({ error: '单词不存在' }, { status: 404 });
+    }
+
+    // 改词时查重：同分类内不允许改成已存在的词
+    if (word.word !== undefined) {
+      const self = await db
+        .prepare('SELECT semester_id FROM vocab_words WHERE id = ?')
+        .bind(id)
+        .first();
+
+      if (self) {
+        const dup = await db
+          .prepare('SELECT id FROM vocab_words WHERE semester_id = ? AND word = ? AND id != ?')
+          .bind((self as any).semester_id, word.word, id)
+          .first();
+
+        if (dup) {
+          return NextResponse.json({ error: `该分类下已存在单词 "${word.word}"` }, { status: 409 });
+        }
+      }
     }
 
     // 构建更新字段

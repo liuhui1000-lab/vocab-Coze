@@ -12,6 +12,9 @@ export async function GET() {
     status: 'ok',
     time: new Date().toISOString(),
     runtime: 'edge',
+    // 版本信息：构建期注入（next.config.js），用于确认线上跑的是哪次提交
+    version: process.env.NEXT_PUBLIC_APP_VERSION || 'unknown',
+    buildTime: process.env.NEXT_PUBLIC_BUILD_TIME || '',
   };
   
   try {

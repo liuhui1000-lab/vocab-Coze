@@ -16,7 +16,7 @@ async function fetchVocabWords(semesterId: number) {
 }
 
 async function fetchProgress(username: string, semesterIds: number[]) {
-  const res = await fetch(`/api/progress?username=${encodeURIComponent(username)}&semesterIds=${semesterIds.join(',')}`);
+  const res = await fetch(`/api/progress?username=${encodeURIComponent(username)}&semesterIds=${semesterIds.join(',')}`, { cache: 'no-store' });
   const data = await res.json();
   return data.progress as UserProgress[];
 }
@@ -42,6 +42,7 @@ async function saveProgress(username: string, progress: any[], statsUpdates?: an
   }
 }
 
+
 async function initSampleData() {
   const res = await fetch('/api/init-data', { method: 'POST' });
   return res.json();
@@ -65,11 +66,20 @@ async function loginOrRegister(username: string, password?: string): Promise<{ s
   }
 }
 
+/** 匿名模式下的显示名（正式用户名的原样展示，匿名账号统一显示为「访客」） */
+const ANON_PREFIX = 'anon:';
+function displayName(username: string): string {
+  return username?.startsWith(ANON_PREFIX) ? '访客' : username;
+}
+
 export function VocabAppContent() {
   // User state
   const [username, setUsername] = useState('');
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  // 匿名模式：未登录也能直接学习（设备 cookie 标识的匿名账号），
+  // 用户名形如 "anon:<hex>"，仅作内部标识，界面显示「访客」。
+  const [isAnonymous, setIsAnonymous] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [inputUsername, setInputUsername] = useState('');
   const [inputPassword, setInputPassword] = useState('');
@@ -390,16 +400,63 @@ export function VocabAppContent() {
     refreshProgress();
   }, [currentView, isLoggedIn, username]);
 
-  // 初始化 - 检查本地存储的用户名和加载本地去重记录
+  // 初始化 - 恢复登录态（30 天会话 cookie 优先），未登录则进入匿名模式
   useEffect(() => {
     loadRecordedWordIds();
-    const savedUsername = localStorage.getItem('vocab_username');
-    if (savedUsername) {
-      // 仅验证用户名存在，实际登录在 handleLogin 时进行
-      setUsername(savedUsername);
-      setIsLoggedIn(true);
+    // 加载持久化的学习节奏设置（每日新词/复习上限，默认 20/20）
+    try {
+      const savedDaily = parseInt(localStorage.getItem('vocab_daily_limit') ?? '');
+      if (!isNaN(savedDaily) && savedDaily >= 0 && savedDaily <= 100) setDailyLimit(savedDaily);
+      const savedSession = parseInt(localStorage.getItem('vocab_session_limit') ?? '');
+      if ([10, 20, 30, 40].includes(savedSession)) setSessionLimit(savedSession);
+    } catch (e) {
+      console.error('Failed to load limit settings:', e);
     }
-    setIsCheckingAuth(false);
+
+    (async () => {
+      // 1) 先尝试用 httpOnly 会话 cookie 静默恢复登录态（30 天内无需重新登录）
+      try {
+        const res = await fetch('/api/auth/session');
+        if (res.ok) {
+          const data = await res.json();
+          if (data.authenticated && data.user && !data.user.username.startsWith(ANON_PREFIX)) {
+            setUsername(data.user.username);
+            setIsLoggedIn(true);
+            setIsAnonymous(false);
+            localStorage.setItem('vocab_username', data.user.username);
+            setIsCheckingAuth(false);
+            return;
+          }
+        }
+      } catch {
+        // 网络异常时退回本地记忆
+      }
+
+      // 2) 未登录 → 匿名模式：向服务端申请（或复用）匿名设备身份
+      try {
+        const res = await fetch('/api/auth/device-login', { method: 'POST' });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.success && data.user?.username) {
+            setUsername(data.user.username);
+            setIsAnonymous(true);
+            setIsLoggedIn(true);
+            setIsCheckingAuth(false);
+            return;
+          }
+        }
+      } catch {
+        // ignore
+      }
+
+      // 3) 匿名身份不可用（离线/后端异常）→ 退回登录页
+      const savedUsername = localStorage.getItem('vocab_username');
+      if (savedUsername) {
+        setUsername(savedUsername);
+        setIsLoggedIn(true);
+      }
+      setIsCheckingAuth(false);
+    })();
   }, [loadRecordedWordIds]);
 
   // 启动/登录时，同步 localStorage 中可能残留的未提交进度和统计数据
@@ -622,38 +679,139 @@ export function VocabAppContent() {
     }
   }, [username, selectedSemesterIds]);
 
+  /**
+   * 把匿名期间产生、尚未落入正式账号的数据合并到正式账号：
+   * 匿名设备账号（anon:xxx）里已落库的进度需要带上正式用户名重新 upsert。
+   */
+  const mergeAnonymousData = useCallback(async (targetUsername: string, fromAnonUsername?: string) => {
+    try {
+      // POST /api/progress 的字段是 camelCase（wordId/semesterId/state/nextReview/ef/interval/failureCount/inPenalty）
+      const progressList: any[] = [];
+
+      // 1) 从匿名账号（服务端）拉取已落库的进度
+      if (fromAnonUsername) {
+        try {
+          const res = await fetch(`/api/progress?username=${encodeURIComponent(fromAnonUsername)}`, { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json();
+            for (const p of data.progress || []) {
+              // 只合并匿名账号里「已学习过」的词条（new 状态没有意义）
+              if (!p || p.state === 'new') continue;
+              progressList.push({
+                wordId: p.word_id,
+                semesterId: p.semester_id,
+                state: p.state,
+                nextReview: p.next_review,
+                ef: p.ef,
+                interval: p.interval,
+                failureCount: p.failure_count,
+                inPenalty: p.in_penalty ? 1 : 0,
+              });
+            }
+          }
+        } catch (e) {
+          console.error('[Merge] 拉取匿名进度失败:', e);
+        }
+      }
+
+      // 2) 本地尚未提交的进度（若有），以本地为准覆盖同词条
+      try {
+        const savedProgressStr = localStorage.getItem('vocab_unsaved_progress');
+        if (savedProgressStr) {
+          const savedProgressMap = JSON.parse(savedProgressStr);
+          for (const item of Object.values(savedProgressMap) as any[]) {
+            if (!item) continue;
+            const wordId = item.wordId ?? item.word_id;
+            if (wordId === undefined) continue;
+            const existing = progressList.find((p) => p.wordId === wordId);
+            if (existing) Object.assign(existing, { ...item, wordId });
+            else progressList.push({ ...item, wordId });
+          }
+        }
+      } catch {}
+
+      if (progressList.length > 0) {
+        try {
+          const res = await fetch('/api/progress', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: targetUsername, progress: progressList, statsUpdates: [] }),
+            keepalive: true,
+          });
+          if (!res.ok) {
+            console.error('[Merge] 写入正式账号失败:', await res.text().catch(() => ''));
+          }
+        } catch (e) {
+          console.error('[Merge] 写入正式账号失败:', e);
+        }
+      }
+    } catch (e) {
+      console.error('[Merge] 合并匿名数据失败:', e);
+    }
+  }, []);
+
+
   // 登录处理
   const handleLogin = async () => {
-    if (!inputUsername.trim()) {
+    const uname = inputUsername.trim();
+    if (!uname) {
       setLoginError('请输入用户名');
       return;
     }
 
     setLoginError('');
-    const result = await loginOrRegister(inputUsername.trim(), inputPassword);
-    
-    if (result.success) {
-      setUsername(inputUsername.trim());
+    const prevAnon = isAnonymous ? username : '';
+
+    // 1) 正式登录：走 /api/auth/login 拿 30 天 httpOnly 会话 cookie
+    //    （账号密码错误会失败，不自动注册新账号）
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: uname, password: inputPassword || '' }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setLoginError(data.error || '用户名或密码错误');
+        return;
+      }
+
+      // 2) 匿名学习过 → 把匿名账号里已落库的进度合并到正式账号
+      if (prevAnon && prevAnon !== uname) {
+        await mergeAnonymousData(uname, prevAnon);
+      }
+
+      setUsername(data.user.username);
       setIsLoggedIn(true);
-      localStorage.setItem('vocab_username', inputUsername.trim());
-      // 如果是管理员，存储管理员标识
-      if (result.user?.isAdmin) {
+      setIsAnonymous(false);
+      setCurrentView('setup');
+      localStorage.setItem('vocab_username', data.user.username);
+      if (data.user?.isAdmin) {
         localStorage.setItem('vocab_is_admin', 'true');
       }
-    } else {
-      setLoginError(result.error || '登录失败');
+    } catch (e) {
+      setLoginError('网络错误，请稍后再试');
     }
   };
 
-  // 退出登录
-  const handleLogout = () => {
-    if (confirm('确定退出登录？您的进度会保存在服务器上，下次登录可继续。')) {
-      localStorage.removeItem('vocab_username');
-      setUsername('');
-      setIsLoggedIn(false);
-      setSelectedSemesterIds([]);
-      setAllWords([]);
+  // 退出登录：匿名模式点「退出」= 结束访客会话回登录页；
+  // 正式用户退出 = 调 /api/auth/logout 清会话 cookie 与匿名设备 cookie
+  const handleLogout = async () => {
+    const wasAnon = isAnonymous;
+    if (!confirm(wasAnon ? '结束访客学习，返回登录页？' : '确定退出登录？您的进度会保存在服务器上，下次登录可继续。')) {
+      return;
     }
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {}
+    localStorage.removeItem('vocab_username');
+    localStorage.removeItem('vocab_is_admin');
+    setUsername('');
+    setIsLoggedIn(false);
+    setIsAnonymous(false);
+    setSelectedSemesterIds([]);
+    setAllWords([]);
+    setCurrentView('setup');
   };
 
   // Get dashboard stats
@@ -1379,9 +1537,28 @@ export function VocabAppContent() {
             </p>
           </div>
           
-          <p className="text-center text-indigo-400 text-sm mt-4">
-            <a href="/admin" className="text-indigo-500 hover:text-indigo-700 hover:underline">管理员入口</a>
-          </p>
+          <div className="text-center mt-4 space-y-2">
+            <button
+              onClick={async () => {
+                try {
+                  const res = await fetch('/api/auth/device-login', { method: 'POST' });
+                  const data = await res.json();
+                  if (data.success && data.user?.username) {
+                    setUsername(data.user.username);
+                    setIsAnonymous(true);
+                    setIsLoggedIn(true);
+                    setCurrentView('setup');
+                  }
+                } catch {}
+              }}
+              className="text-indigo-500 hover:text-indigo-700 text-sm underline-offset-2 hover:underline"
+            >
+              先以访客身份学习（进度保存在本设备）
+            </button>
+            <p className="text-center text-indigo-400 text-sm mt-2">
+              <a href="/admin" className="text-indigo-500 hover:text-indigo-700 hover:underline">管理员入口</a>
+            </p>
+          </div>
         </div>
       </div>
     );
@@ -1396,13 +1573,25 @@ export function VocabAppContent() {
           <div className="text-center py-3">
             <h1 className="text-2xl font-bold text-indigo-600">📚 中考词汇通</h1>
             <div className="flex items-center justify-center gap-2 mt-1">
-              <span className="text-indigo-400 text-xs">用户：{username}</span>
-              <button 
-                onClick={handleLogout}
-                className="text-xs text-gray-400 hover:text-red-500"
-              >
-                [退出]
-              </button>
+              <span className="text-indigo-400 text-xs">
+                {isAnonymous ? '访客模式（进度随设备保存，登录后可保留）' : `用户：${displayName(username)}`}
+              </span>
+              <a href="/learn/overview" className="text-indigo-500 hover:text-indigo-700 text-xs">学情总览</a>
+              {isAnonymous ? (
+                <button
+                  onClick={() => { setIsLoggedIn(false); setIsAnonymous(false); setUsername(''); setSelectedSemesterIds([]); setAllWords([]); }}
+                  className="text-xs text-indigo-500 hover:text-indigo-700"
+                >
+                  [登录]
+                </button>
+              ) : (
+                <button 
+                  onClick={handleLogout}
+                  className="text-xs text-gray-400 hover:text-red-500"
+                >
+                  [退出]
+                </button>
+              )}
             </div>
           </div>
 
@@ -1489,7 +1678,9 @@ export function VocabAppContent() {
                   value={dailyLimit}
                   onChange={(e) => {
                     const val = e.target.value === '' ? 0 : parseInt(e.target.value);
-                    setDailyLimit(isNaN(val) ? 0 : val);
+                    const v = isNaN(val) ? 0 : val;
+                    setDailyLimit(v);
+                    try { localStorage.setItem('vocab_daily_limit', String(v)); } catch {}
                   }}
                   className="w-12 text-center border border-indigo-200 rounded py-1 text-sm text-indigo-700 focus:border-indigo-500"
                   min="0"
@@ -1504,7 +1695,11 @@ export function VocabAppContent() {
                 <span className="text-xs font-medium text-indigo-600">📦 复习上限</span>
                 <select
                   value={sessionLimit}
-                  onChange={(e) => setSessionLimit(parseInt(e.target.value))}
+                  onChange={(e) => {
+                    const v = parseInt(e.target.value);
+                    setSessionLimit(v);
+                    try { localStorage.setItem('vocab_session_limit', String(v)); } catch {}
+                  }}
                   className="border border-indigo-200 rounded py-1 text-sm bg-white text-indigo-700 focus:border-indigo-500"
                 >
                   <option value={10}>10</option>
@@ -1873,6 +2068,12 @@ export function VocabAppContent() {
                 ✓ 今日复习任务全部完成！
               </div>
             )}
+            <a
+              href="/learn/overview"
+              className="block w-full py-3 text-center bg-white border border-indigo-100 text-indigo-600 rounded-2xl font-medium hover:bg-indigo-50 transition-all"
+            >
+              📊 学情总览
+            </a>
             <button
               onClick={() => setCurrentView('setup')}
               className="w-full py-4 bg-indigo-50 text-indigo-700 rounded-2xl font-semibold hover:bg-indigo-100 active:scale-[0.98] transition-all"

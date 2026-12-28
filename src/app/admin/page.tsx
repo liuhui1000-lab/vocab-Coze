@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { getStudyDayString } from '@/lib/vocab-utils';
 
 interface User {
   id: number;
@@ -31,6 +32,16 @@ interface Word {
   order: number;
 }
 
+interface UserOverview {
+  username: string;
+  total_new: number;
+  total_review: number;
+  last_study: string | null;
+  learned_words: number;
+  due_today: number;
+  penalty_words: number;
+}
+
 export default function AdminPage() {
   const [currentUser, setCurrentUser] = useState<{ id: number; username: string; isAdmin: boolean } | null>(null);
   const [inputUsername, setInputUsername] = useState('');
@@ -39,6 +50,8 @@ export default function AdminPage() {
   
   const [activeTab, setActiveTab] = useState<'vocab' | 'words' | 'users' | 'profile'>('vocab');
   const [users, setUsers] = useState<User[]>([]);
+  const [overviewMap, setOverviewMap] = useState<Record<string, UserOverview>>({});
+  const [totalWords, setTotalWords] = useState(0);
   const [semesters, setSemesters] = useState<Semester[]>([]);
   const [selectedSemester, setSelectedSemester] = useState<number | null>(null);
   const [vocabJson, setVocabJson] = useState('');
@@ -84,21 +97,41 @@ export default function AdminPage() {
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // 检查本地存储的登录状态
+  // 检查登录状态：优先验证服务端会话 cookie（30 天有效），
+  // 本地存储仅作 UI 记忆；会话失效（过期/被改密码清空）时回到登录界面。
   useEffect(() => {
-    const saved = localStorage.getItem('vocab_admin_user');
-    if (saved) {
-      const user = JSON.parse(saved);
-      if (user.isAdmin) {
-        setCurrentUser(user);
+    (async () => {
+      try {
+        const res = await fetch('/api/auth/session');
+        if (res.ok) {
+          const data = await res.json();
+          if (data.authenticated && data.user?.isAdmin) {
+            setCurrentUser(data.user);
+            localStorage.setItem('vocab_admin_user', JSON.stringify(data.user));
+            return;
+          }
+        }
+      } catch {
+        // 网络错误时退回本地记忆
+        const saved = localStorage.getItem('vocab_admin_user');
+        if (saved) {
+          try {
+            const user = JSON.parse(saved);
+            if (user.isAdmin) setCurrentUser(user);
+          } catch {}
+        }
+        return;
       }
-    }
+      localStorage.removeItem('vocab_admin_user');
+      localStorage.removeItem('vocab_username');
+    })();
   }, []);
 
   // 加载用户列表和分类
   useEffect(() => {
     if (currentUser?.isAdmin) {
       loadUsers();
+      loadOverview();
       loadSemesters();
     }
   }, [currentUser]);
@@ -112,6 +145,25 @@ export default function AdminPage() {
       }
     } catch (e) {
       showMessage('error', '加载用户列表失败');
+    }
+  };
+
+  // 加载学情概览（累计新学/复习、已学词数、今日到期、惩罚中、最近学习）
+  const loadOverview = async () => {
+    try {
+      const today = getStudyDayString();
+      const res = await fetch(`/api/admin/overview?adminUsername=${encodeURIComponent(currentUser!.username)}&today=${today}`);
+      const data = await res.json();
+      if (data.overview) {
+        const map: Record<string, UserOverview> = {};
+        for (const o of data.overview) {
+          map[o.username] = o;
+        }
+        setOverviewMap(map);
+        setTotalWords(data.totalWords || 0);
+      }
+    } catch {
+      // 学情概览是辅助信息，加载失败不阻塞用户列表
     }
   };
 
@@ -285,22 +337,21 @@ export default function AdminPage() {
     setLoginError('');
 
     try {
-      const res = await fetch('/api/user', {
+      const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
           username: inputUsername.trim(), 
           password: inputPassword,
-          action: 'login'
         }),
       });
 
       const data = await res.json();
 
-      if (data.success && data.user.isAdmin) {
+      if (data.success && data.user?.isAdmin) {
         setCurrentUser(data.user);
         localStorage.setItem('vocab_admin_user', JSON.stringify(data.user));
-      } else if (data.success && !data.user.isAdmin) {
+      } else if (data.success && !data.user?.isAdmin) {
         setLoginError('您不是管理员，无法访问此页面');
       } else {
         setLoginError(data.error || '登录失败');
@@ -312,8 +363,13 @@ export default function AdminPage() {
     setLoading(false);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {}
     localStorage.removeItem('vocab_admin_user');
+    localStorage.removeItem('vocab_username');
+    localStorage.removeItem('vocab_is_admin');
     setCurrentUser(null);
   };
 
@@ -584,6 +640,7 @@ export default function AdminPage() {
         setNewIsAdmin(false);
         setShowCreateUser(false);
         loadUsers();
+        loadOverview();
       } else {
         showMessage('error', data.error || '创建失败');
       }
@@ -620,6 +677,7 @@ export default function AdminPage() {
         setEditUsername('');
         setEditPassword('');
         loadUsers();
+        loadOverview();
       } else {
         showMessage('error', data.error || '更新失败');
       }
@@ -644,6 +702,7 @@ export default function AdminPage() {
       if (data.success) {
         showMessage('success', '用户已删除');
         loadUsers();
+        loadOverview();
       } else {
         showMessage('error', data.error || '删除失败');
       }
@@ -1087,51 +1146,83 @@ export default function AdminPage() {
                         <th className="text-left py-3 px-4 font-medium">角色</th>
                         <th className="text-left py-3 px-4 font-medium">创建时间</th>
                         <th className="text-left py-3 px-4 font-medium">最后登录</th>
+                        <th className="text-left py-3 px-4 font-medium">累计新学</th>
+                        <th className="text-left py-3 px-4 font-medium">累计复习</th>
+                        <th className="text-left py-3 px-4 font-medium">已学词数</th>
+                        <th className="text-left py-3 px-4 font-medium">今日到期</th>
+                        <th className="text-left py-3 px-4 font-medium">惩罚中</th>
+                        <th className="text-left py-3 px-4 font-medium">最近学习</th>
                         <th className="text-left py-3 px-4 font-medium">操作</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {users.map(user => (
-                        <tr key={user.id} className="border-b hover:bg-gray-50">
-                          <td className="py-3 px-4">{user.id}</td>
-                          <td className="py-3 px-4 font-medium">{user.username}</td>
-                          <td className="py-3 px-4">
-                            {user.is_admin ? (
-                              <span className="bg-blue-100 text-blue-700 px-2 py-1 rounded text-sm">管理员</span>
-                            ) : (
-                              <span className="bg-gray-100 text-gray-600 px-2 py-1 rounded text-sm">普通用户</span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-sm text-gray-500">
-                            {new Date(user.created_at).toLocaleDateString()}
-                          </td>
-                          <td className="py-3 px-4 text-sm text-gray-500">
-                            {user.last_login_at ? new Date(user.last_login_at).toLocaleString() : '-'}
-                          </td>
-                          <td className="py-3 px-4">
-                            <div className="flex gap-2">
-                              <button
-                                onClick={() => {
-                                  setEditingUser(user);
-                                  setEditUsername(user.username);
-                                  setEditPassword('');
-                                }}
-                                className="text-blue-500 hover:text-blue-700 text-sm"
-                              >
-                                编辑
-                              </button>
-                              {!user.is_admin && (
-                                <button
-                                  onClick={() => handleDeleteUser(user.id, user.username)}
-                                  className="text-red-500 hover:text-red-700 text-sm"
-                                >
-                                  删除
-                                </button>
+                      {users.map(user => {
+                        const o = overviewMap[user.username];
+                        return (
+                          <tr key={user.id} className="border-b hover:bg-gray-50">
+                            <td className="py-3 px-4">{user.id}</td>
+                            <td className="py-3 px-4 font-medium">{user.username}</td>
+                            <td className="py-3 px-4">
+                              {user.is_admin ? (
+                                <span className="bg-blue-100 text-blue-700 px-2 py-1 rounded text-sm">管理员</span>
+                              ) : (
+                                <span className="bg-gray-100 text-gray-600 px-2 py-1 rounded text-sm">普通用户</span>
                               )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
+                            </td>
+                            <td className="py-3 px-4 text-sm text-gray-500">
+                              {new Date(user.created_at).toLocaleDateString()}
+                            </td>
+                            <td className="py-3 px-4 text-sm text-gray-500">
+                              {user.last_login_at ? new Date(user.last_login_at).toLocaleString() : '-'}
+                            </td>
+                            <td className="py-3 px-4 text-sm">
+                              {o ? <span className="font-medium text-indigo-600">{o.total_new}</span> : '-'}
+                            </td>
+                            <td className="py-3 px-4 text-sm">
+                              {o ? <span className="text-blue-600">{o.total_review}</span> : '-'}
+                            </td>
+                            <td className="py-3 px-4 text-sm">
+                              {o ? (
+                                <span>
+                                  {o.learned_words}
+                                  {totalWords > 0 ? <span className="text-gray-400"> / {totalWords}</span> : ''}
+                                </span>
+                              ) : '-'}
+                            </td>
+                            <td className="py-3 px-4 text-sm">
+                              {o ? (o.due_today > 0 ? <span className="font-medium text-amber-600">{o.due_today}</span> : <span className="text-gray-400">0</span>) : '-'}
+                            </td>
+                            <td className="py-3 px-4 text-sm">
+                              {o ? (o.penalty_words > 0 ? <span className="bg-red-100 text-red-700 px-2 py-0.5 rounded">{o.penalty_words} 词</span> : <span className="text-gray-400">—</span>) : '-'}
+                            </td>
+                            <td className="py-3 px-4 text-sm text-gray-500">
+                              {o?.last_study || '-'}
+                            </td>
+                            <td className="py-3 px-4">
+                              <div className="flex gap-2">
+                                <button
+                                  onClick={() => {
+                                    setEditingUser(user);
+                                    setEditUsername(user.username);
+                                    setEditPassword('');
+                                  }}
+                                  className="text-blue-500 hover:text-blue-700 text-sm"
+                                >
+                                  编辑
+                                </button>
+                                {!user.is_admin && (
+                                  <button
+                                    onClick={() => handleDeleteUser(user.id, user.username)}
+                                    className="text-red-500 hover:text-red-700 text-sm"
+                                  >
+                                    删除
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1188,6 +1279,12 @@ export default function AdminPage() {
           </div>
         )}
       </div>
+
+      {/* 版本信息（构建时注入，见 next.config.js） */}
+      <footer className="text-center text-xs text-gray-400 pb-6 px-4">
+        版本 {process.env.NEXT_PUBLIC_APP_VERSION || 'unknown'}
+        {process.env.NEXT_PUBLIC_BUILD_TIME ? ` · 构建于 ${process.env.NEXT_PUBLIC_BUILD_TIME}` : ''}
+      </footer>
 
       {/* ==================== 创建/编辑分类弹窗 ==================== */}
       {(showCreateSemester || editingSemester) && (
