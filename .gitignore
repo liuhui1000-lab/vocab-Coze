@@ -108,5 +108,6 @@ gh-token.txt
 # 48.7 MB PDF 与样图 JPG 只留本机，整理验收完毕后可直接删除
 *.pdf
 导出页面自 *.jpg
+jpg/
 tmp-handbook/
 tmp-batches/

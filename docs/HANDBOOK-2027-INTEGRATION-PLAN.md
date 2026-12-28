@@ -298,3 +298,22 @@
 > 3. 老词导入 JSON 中省略 `p` 字段保留原标准音标，且 `w` 保留库内原大小写防 `ON CONFLICT` 裂条；
 > 4. 全量合并前必须通过 `node scripts/vocab-enrich-tool.mjs validate`（退出码 0），核查三档占比在合理区间且非考纲分类（如「小学」）未被误降档；
 > 5. `.gitignore` 必须先覆盖 PDF、样图与 `tmp-handbook/`，切勿将 48.7 MB 文件提交到 Git，整理验收完毕后直接删除。
+
+---
+
+## 七、进度日志
+
+### 2026-12-28 · 阶段 0 完成
+- `.gitignore` 覆盖 PDF / 样图 / `tmp-handbook/` / `tmp-batches/`；全量快照 `snapshots/vocab-snapshot-20261228.json`（3550 词）；
+- 分类裁决落地：新建 **id 15「2027中考考纲补录」**（order 10）；固定搭配 (13) 复用；六年级新教材 (14) 为 G6 新教材唯一目标；
+- D1 `002_vocab_tiers.sql` 远端已执行（线上 tier / collocations / word_forms / usage_note / exercises 字段可读）；
+- 工具链就绪：`vocab-enrich-tool.mjs`（compare 五级阶梯 + validate 双告警）、`handbook-import-gen.mjs`（合并/去重/跨页 stitch）、`handbook-stage1-route.mjs`（四桶×快照 word→sids 落位）、`handbook-stage1-import.mjs`（分批非清空 POST）、`stage1-spotcheck.mjs`。
+
+### 2026-12-28 · 阶段 1 完成（A 字母闭环试跑，印刷 1–25 页）
+- 提取批次 a–d（entry 55–140 等 4 批，含 3 轮修正复核：activity 音标、ask 近反义、assistant is_l3、be /ɒm/、92/96 proverbs 等）→ 合并 **142 词**；
+- 分级公式 B（校准：单星降 mid）：预览 high 61.3% 越界 → 校准后 sid15 实测 13/12/5（43/40/17）落入健康区间；
+- `compare` 四桶：已存在匹配 101 / 假缺失已归一 1（at→"at / on weekends"）/ 人工复核 15 / 真新增 25；
+- 落位：8 分类 176 行（sid6=31、7=32、8=7、9=22、10=4、12=32、14=18、15=30；跳过 normalized `at`；review→同词增强 apologize→apologise、banana→bananas）；`validate` 全绿；非清空导入 8/8 HTTP 200；
+- 前台实测：补录分类 30 词、考频 13/12/5；high 词卡 = 「高频 · 四会 · 深度运用」链（含核心搭配 + 辨析/考点框），mid 词卡 = 「中频 · 语境 · 词形转换」链；老词语义/音标/进度未被误清（ON CONFLICT has* 守卫 + 进度表不触碰）；
+- **决策**：§2.2 ③④「手册外老词降 low」（sid 6–11）推迟到阶段 2 全量对账后执行——阶段 1 手册集仅 142 词，现在降档会让 500+ 老词在阶段 2 再翻档；作用域保护（12/13/14 豁免）只约束该降档步；手册收录词（matched/fresh）在所有分类一律带 handbook tier；
+- **遗留**：`verify-b3`（batch-b qwen4 复核）报告未回；entry 140 `beautiful` 印刷 26 页续页 = 阶段 2 首拼；阶段 2 正文 26–263 页；QR 电子资料三件套待用户手机确认。
