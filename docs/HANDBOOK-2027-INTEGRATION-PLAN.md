@@ -317,3 +317,13 @@
 - 前台实测：补录分类 30 词、考频 13/12/5；high 词卡 = 「高频 · 四会 · 深度运用」链（含核心搭配 + 辨析/考点框），mid 词卡 = 「中频 · 语境 · 词形转换」链；老词语义/音标/进度未被误清（ON CONFLICT has* 守卫 + 进度表不触碰）；
 - **决策**：§2.2 ③④「手册外老词降 low」（sid 6–11）推迟到阶段 2 全量对账后执行——阶段 1 手册集仅 142 词，现在降档会让 500+ 老词在阶段 2 再翻档；作用域保护（12/13/14 豁免）只约束该降档步；手册收录词（matched/fresh）在所有分类一律带 handbook tier；
 - **遗留**：`verify-b3`（batch-b qwen4 复核）报告未回；entry 140 `beautiful` 印刷 26 页续页 = 阶段 2 首拼；阶段 2 正文 26–263 页；QR 电子资料三件套待用户手机确认。
+
+### 2026-12-29 · 阶段 2 完成（考纲单词全量，印刷 26–257 / 文件页 26–264）
+- 五批 e/f/g/h/i（f2/i2 中途死于配额 429 / SERVER 500，f3/i3 断点续提）→ `handbook-merge-stage2.mjs` 折叠 **1646 词、entry 140–1785 无缺号、straddle 归一 124 词**（跨批 straddle 仅 1089 = g 头 p169 + h 尾 p170，跨文件折叠）；全书末条 1785 zoo；p271 词头带后为附录词组表、无词头条带，正确止于单词段。
+- `compare` 四桶：已存在 1222 / 假缺失归一 6 / 人工复核 171 / 真新增 248；wf 缺 label 5 处按图修 master（flight、twice、France、humorous、wake）后重跑全链。
+- 落位 8 分类 **2069 行**（sid6=321、7=284、8=133、9=154、10=54、12=489、14=269、15=365），`validate` 全绿，非清空导入 8/8 HTTP 200；加阶段 1 的 176 行全书共 2245 行入库。
+- 导入后快照 `snapshots/vocab-snapshot-post-stage2.json`：**4006 词 / 9 分类**（sid15=394）；三档 high 2999 / mid 489 / low 518——high 偏重主因历史 3550 词本就全 high；考纲新词 high 52.6% 越 35–45% 区间 = 公式 B 预期行为，再平衡留单独一轮。
+- uncertain 终单（留人工复核）：e 20（tip 18 + pos 2）/ f 9 对象 7 条目 / g 0 / h 0 / i 1（1622 touch 教材框）。
+- 工具链：新增 `handbook-merge-stage2.mjs`、`vocab-snapshot.mjs`、`render-pages.mjs`（mupdf 渲染 p272–p402 补 131 页页图，依赖 `tmp-tools/node_modules/mupdf`）；`handbook-stage1-import.mjs` 加目录参数；`.gitignore` 补 `tmp-tools/`、`tmp-npm-cache/`。
+- **页码对账裁决**：plan 页码 = 印刷页（印刷 = 文件页 − 7）；阶段 3 词组表印刷 264–302 = 文件 271–309；二～四单元印刷 303–382 = 文件 310–389（p310 页顶 = 第二单元页头、印刷 303 已目验）；附录印刷 383–395 = 文件 390–402（全书 402 文件页）。
+- 派发：`extract-phrases` / `extract-units` / `extract-appendix` 三批并行（阶段 3 + 阶段 4）；entry_no 分段：词组 1786–、单元 5000–、附录 6000–。
