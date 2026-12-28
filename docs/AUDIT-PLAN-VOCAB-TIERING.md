@@ -212,4 +212,24 @@
 
 ---
 
-*审计人：lead（DeepSeek Harness）· 2026-12-28 · 本报告为只读产物，未改动 `docs/PLAN-VOCAB-TIERING.md` 与任何源码。*
+## 九、处置与反驳复核（2026-12-28 二次核验）
+
+计划执行方已将采纳项回写 `docs/PLAN-VOCAB-TIERING.md`（+83/−51），并另立 `docs/REBUTTAL-AUDIT-VOCAB-TIERING.md` 反驳 5 项。以下为逐条复核结果（依据：`Get-Command` 实测、`git show 1007b71:docs/PLAN-VOCAB-TIERING.md` 原文比对、`node --test --test-isolation=none` 沙箱实测、源码复读）：
+
+| 反驳/处置项 | 复核依据 | 判定 |
+|---|---|---|
+| M-d/R9 驳回（本机补跑 `bash scripts/build.sh`） | 实测 `Get-Command bash`、`Get-Command pnpm` 均 NOT FOUND；`wrangler.toml` `compatibility_flags=["nodejs_compat"]` 属实 | ✅ 反驳成立，R9 撤回，改为注记方案 |
+| L10/R19 驳回（新组件路径未写） | 原计划 :1356-1385 §5.1 早已写明 4 个 `src/components/study/*.tsx` 完整路径 | ✅ 反驳成立，审计 L10「未写目标路径」为事实错误，撤回 |
+| L4/R13 后半驳回（§4.2 改 `pnpm test`） | 本机无 pnpm，改写必失败；test 脚本降级为 M2 可选说明 | ✅ 反驳成立 |
+| M-a 部分反驳（§4.3 已覆盖两条 vocab 路由；word GET 为第 4 条读路径） | 原计划 :1304-1305（§4.3）、:1299-1302（§4.2）属实；但原 :539「`getVocabWords()` 可直接返回…（或由路由统一调用）」二义性确实存在 | ⚠️ 部分成立——「遗漏」指控有误，「二义性 + 本地 Word 接口」发现成立且已回写（§4.0 清单 + `admin/page.tsx:24-33` 补注） |
+| L3 澄清（接口块在 M2 非 M5，系完整接口非误标新增） | 原计划 :488 `inPenalty` 位于 M2 types.ts 代码块 | ✅ 澄清成立，审计定位有误；现版已逐行补标 `[既有]`/`[新增]`（:468-506） |
+| L5 增补 `--test-isolation=none` | 沙箱实测 `node --test --test-isolation=none tests\iso.test.mts` → exit=0，无 spawn EPERM；`node --help` 确认该 flag 存在 | ✅ 成立，优于审计原 L5「终端复跑」方案 |
+| admin Word 接口行号订正 | 实读 `src\app\admin\page.tsx`：interface Word 在 :24-33，:68 是 `useState<Word[]>` 行 | ✅ 订正准确（审计锚点指向了使用处） |
+
+**回写落地确认（grep 修订版计划）**：:152 `allowImportingTsExtensions`；:157 显式 `.ts` 扩展名红线；:502-507/:560-568 导入补扩展名（含 `vocab-utils.ts` 原 `@/lib/types` → `./types.ts` 迁移）；:1247-1250 `COALESCE(NULLIF(...))` 三字段；:1208 §4.0 四条读路径清单；:1374-1403 `src/components/study/` 组件；:1599 `--test-isolation=none` 命令。
+
+**二次核验结论**：5 条反驳/澄清全部成立（M-a 为表述部分修正），16 项发现的处置闭环完整；修订后的计划文档达到可实施状态，无新增阻断项。
+
+---
+
+*审计人：lead（DeepSeek Harness）· 2026-12-28 · 本报告为只读产物，未改动 `docs/PLAN-VOCAB-TIERING.md` 与任何源码。§九为二次核验增补。*

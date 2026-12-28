@@ -45,6 +45,7 @@
 | `deepReviewMinInterval` | `3`（天） | `null` | `null` | 仅 `high`：复习时 `interval >= 3` 且有搭配/词形题时升级为深度运用填空 |
 | `badgeClass` | `bg-rose-50 text-rose-600 border-rose-200` | `bg-amber-50 text-amber-700 border-amber-200` | `bg-emerald-50 text-emerald-700 border-emerald-200` | 统一色标（红/琥珀/绿） |
 | `barColorClass` | `bg-rose-500` | `bg-amber-500` | `bg-emerald-500` | 进度条填充色 |
+| `activeChipClass` | `bg-rose-500 text-white border-rose-500` | `bg-amber-500 text-white border-amber-500` | `bg-emerald-500 text-white border-emerald-500` | 首页考频筛选按钮激活态样式 |
 
 ### 2.2 其他全局核心数值
 
@@ -145,10 +146,16 @@ CREATE INDEX IF NOT EXISTS idx_vocab_semester_tier ON vocab_words(semester_id, t
 
 ---
 
-### 模块 2：数据结构、常量与安全解析层
+### 模块 2：数据结构、常量与安全解析层（含 TypeScript 运行配置）
+
+#### [MODIFY] `tsconfig.json` & `package.json`（前置配置，必做）
+1. **`tsconfig.json`**：在 `compilerOptions` 中增加 `"allowImportingTsExtensions": true`（当前已启用 `"noEmit": true` 与 `"moduleResolution": "bundler"`，开启此项后既允许 `tsc --noEmit` 通过显式 `.ts` 扩展名导入，也兼容 Next.js Webpack/Turbopack 打包，且是 Node 26 `node --test` 原生 ESM 解析通过的前提）。
+2. **`package.json`（可选便捷脚本）**：在 `scripts` 中增加 `"test": "node --test tests/vocab-schema.test.mts tests/tier-engine.test.mts"`（注意：本机 Windows PATH 未安装 `pnpm`，本地验收仍直接使用 `node --test ...`）。
 
 #### [NEW] `src/lib/vocab-schema.ts`
-**注意**：为兼容 Node 26 原生 `node --test` 直接运行，本文件及 `src/lib/tier-engine.ts` **内部互引请使用相对路径（`./...`）而非 `@/...`**。
+> **Node 26 原生类型剥离硬性规范（适用于 `vocab-schema.ts`、`tier-engine.ts`、`vocab-utils.ts`、`types.ts` 及 `tests/*.test.mts`）**：
+> 1. 所有上述纯逻辑文件与测试文件之间的**相对 `import` 必须使用相对路径且显式带 `.ts` 扩展名**（如 `'./vocab-schema.ts'`、`'./types.ts'`），严禁混用 `@/...` 别名或省略 `.ts`（否则 Node 26 ESM 解析器报 `ERR_MODULE_NOT_FOUND`）；
+> 2. 仅使用**可擦除 TypeScript 语法**：禁止 `enum`、`namespace`、构造函数参数属性（`constructor(public x)`）；类型重导出必须写 `export type`（与当前 `isolatedModules: true` 一致）。
 
 ```ts
 // 单词考频三层分级体系与深度运用元数据 Schema
@@ -394,16 +401,16 @@ export function normalizeImportWord(raw: Record<string, any>): NormalizedImportW
   const rawNote = raw?.note ?? raw?.usage_note ?? raw?.usageNote;
   const usageNote = rawNote ? String(rawNote).trim() || null : null;
 
+  const rawPhonetic = raw?.p ?? raw?.phonetic ?? raw?.phoneticText;
+  const rawExEn = raw?.ex ?? raw?.exampleEn ?? raw?.example_en ?? raw?.example;
+  const rawExCn = raw?.exc ?? raw?.exampleCn ?? raw?.example_cn ?? raw?.exampleCnText;
+
   return {
     word,
-    phonetic: (raw?.p ?? raw?.phonetic ?? raw?.phoneticText) ? String(raw.p ?? raw.phonetic ?? raw.phoneticText).trim() : null,
+    phonetic: rawPhonetic !== undefined && rawPhonetic !== null ? String(rawPhonetic).trim() || null : null,
     meaning,
-    example_en: (raw?.ex ?? raw?.exampleEn ?? raw?.example_en ?? raw?.example)
-      ? String(raw.ex ?? raw.exampleEn ?? raw.example_en ?? raw.example).trim()
-      : null,
-    example_cn: (raw?.exc ?? raw?.exampleCn ?? raw?.example_cn ?? raw?.exampleCnText)
-      ? String(raw.exc ?? raw.exampleCn ?? raw.example_cn ?? raw.exampleCnText).trim()
-      : null,
+    example_en: rawExEn !== undefined && rawExEn !== null ? String(rawExEn).trim() || null : null,
+    example_cn: rawExCn !== undefined && rawExCn !== null ? String(rawExCn).trim() || null : null,
     tier: normalizeTier(raw?.t ?? raw?.tier, 'high'),
     collocationsJson: collocations.length > 0 ? JSON.stringify(collocations) : null,
     wordFormsJson: wordForms.length > 0 ? JSON.stringify(wordForms) : null,
@@ -458,51 +465,53 @@ export function parseWordFormsText(text: string): WordForm[] {
 ```
 
 #### [MODIFY] `src/lib/types.ts`
-在 `VocabWord` 与 `SessionWord` 中加入新字段（其余字段原样保留）：
+在既有 `VocabWord` 与 `SessionWord` 中加入 `[新增]` 字段（以下展示扩展后的完整接口定义，标明 `[既有]` 与 `[新增]`）：
 ```ts
-import type { WordTier, WordCollocation, WordForm, WordExercise, StudyMode } from './vocab-schema';
+import type { WordTier, WordCollocation, WordForm, WordExercise, StudyMode } from './vocab-schema.ts';
 
 export interface VocabWord {
-  id: number;
-  semester_id: number;
-  word: string;
-  phonetic: string | null;
-  meaning: string;
-  example_en: string | null;
-  example_cn: string | null;
-  order: number;
-  tier: WordTier;
-  collocations: WordCollocation[];
-  word_forms: WordForm[];
-  usage_note: string | null;
-  exercises: WordExercise[];
-  created_at: string;
+  id: number;                    // [既有]
+  semester_id: number;           // [既有]
+  word: string;                  // [既有]
+  phonetic: string | null;       // [既有]
+  meaning: string;               // [既有]
+  example_en: string | null;     // [既有]
+  example_cn: string | null;     // [既有]
+  order: number;                 // [既有]
+  tier: WordTier;                // [新增]
+  collocations: WordCollocation[]; // [新增]
+  word_forms: WordForm[];        // [新增]
+  usage_note: string | null;     // [新增]
+  exercises: WordExercise[];     // [新增]
+  created_at: string;            // [既有]
 }
 
 export interface SessionWord extends WordWithProgress {
-  tempStep: number;              // 0=未开始, 1=进行中, 2=本轮已完成（保持既有统计与结算兼容）
-  studySteps: StudyMode[];       // 本词本轮需要完成的题型序列
-  stepIndex: number;             // 当前所处 studySteps 下标
-  penaltyMode: StudyMode;        // 错题惩罚所用的题型
-  penaltyTarget: number;         // 惩罚达标次数（high=3, mid=2, low=1）
-  inPenalty: boolean;
-  penaltyProgress: number;
-  isNewThisSession: boolean;
+  tempStep: number;              // [既有] 0=未开始, 1=进行中, 2=本轮已完成（保持既有统计与结算兼容）
+  studySteps: StudyMode[];       // [新增] 本词本轮需要完成的题型序列
+  stepIndex: number;             // [新增] 当前所处 studySteps 下标
+  penaltyMode: StudyMode;        // [新增] 错题惩罚所用的题型
+  penaltyTarget: number;         // [新增] 惩罚达标次数（high=3, mid=2, low=1）
+  inPenalty: boolean;            // [既有]
+  penaltyProgress: number;       // [既有]
+  isNewThisSession: boolean;     // [既有]
 }
 ```
 
 #### [MODIFY] `src/lib/vocab-utils.ts`
-扩展 `calculateNextReview` 增加第 7 个可选参数 `tier: WordTier = 'high'`（完全向后兼容旧调用）：
+- 将文件末尾既有 `import type { WordWithProgress } from '@/lib/types';` 统一迁移到文件顶部并改为显式 `.ts` 相对导入 `import type { WordWithProgress } from './types.ts';`；
+- 既有未调用函数 `getWordsToReview` / `getNewWords`（`:109-122`）保持不动避免破坏潜在外部引用，实际抽词统一走 `selectSessionWords`；
+- 扩展 `calculateNextReview` 增加第 7 个可选参数 `tier: WordTier = 'high'`（完全向后兼容旧调用；第 5 参 `failureCount` 为历史保留形参，请保留勿删）：
 ```ts
-import type { WordWithProgress } from './types';
-import { TIER_CONFIG, type WordTier } from './vocab-schema';
+import type { WordWithProgress } from './types.ts';
+import { TIER_CONFIG, type WordTier } from './vocab-schema.ts';
 
 export function calculateNextReview(
   success: boolean,
   currentEf: number,
   currentInterval: number,
   isNewWord: boolean = false,
-  failureCount: number = 0,
+  failureCount: number = 0, // 历史保留形参（当前算法未直接使用，勿删以保签名兼容）
   justFinishedPenalty: boolean = false,
   tier: WordTier = 'high'
 ): { ef: number; interval: number; nextReview: string } {
@@ -536,7 +545,9 @@ export function calculateNextReview(
 ```
 
 #### [MODIFY] `src/lib/db-helpers.ts`
-在 `VocabWordRow` 中增加 `tier?: string | null; collocations?: string | null; word_forms?: string | null; usage_note?: string | null; exercises?: string | null;`，`getVocabWords()` 可直接返回 `result.results.map(serializeVocabRow)`（或由路由统一调用 `serializeVocabRow`）。
+- 在 `VocabWordRow` 中增加 5 个原始数据库列定义：
+  `tier?: string | null; collocations?: string | null; word_forms?: string | null; usage_note?: string | null; exercises?: string | null;`
+- **职责单一约束**：`getVocabWords(db, semesterId)` 保持返回原始 `Promise<VocabWordRow[]>`（不做 JSON 解析），由全部读路由在响应边界统一调用 `serializeVocabRow()`，避免与路由层重复序列化或引发调用方返回类型冲突。
 
 ---
 
@@ -546,16 +557,15 @@ export function calculateNextReview(
 完整核心实现如下，所有关键边界（词边界防误挖、句首大写防剧透、同词性干扰项挑选、无扩展数据自动降级、三档惩罚流转、高频优先排序）均已处理完毕：
 
 ```ts
-import type { VocabWord, WordWithProgress, SessionWord } from './types';
+import type { VocabWord, WordWithProgress, SessionWord } from './types.ts';
 import {
   TIER_CONFIG,
   normalizeTier,
   type WordTier,
   type StudyMode,
   type WordForm,
-  type WordExercise,
-} from './vocab-schema';
-import { shuffleArray, isDueForReview } from './vocab-utils';
+} from './vocab-schema.ts';
+import { shuffleArray, isDueForReview } from './vocab-utils.ts';
 
 // ============ 1. 题目载体类型 ============
 
@@ -1195,6 +1205,14 @@ export function selectSessionWords(
 
 ### 模块 4：后端 API 改动与核心 SQL
 
+#### 4.0 词库全量读路径序列化清单（务必全部覆盖）
+全部 4 条读词接口统一通过 `serializeVocabRow` 将 `collocations` / `word_forms` / `exercises` JSON 字符串反序列化为数组（损坏 JSON 容错为 `[]`）、将缺失/空串 `tier` 归一化为 `'high'`：
+1. `GET /api/vocab/[semesterId]`（[src/app/api/vocab/[semesterId]/route.ts](file:///C:/Users/Administrator/downloads/Voca-Coze/src/app/api/vocab/%5BsemesterId%5D/route.ts)）：调用 `getVocabWords(db, id)` 后执行 `words.map(serializeVocabRow)`；
+2. `GET /api/vocab`（[src/app/api/vocab/route.ts](file:///C:/Users/Administrator/downloads/Voca-Coze/src/app/api/vocab/route.ts) `:137-142`）：对 `result.results` 执行 `.map(serializeVocabRow)`；
+3. `GET /api/admin/vocab`（[src/app/api/admin/vocab/route.ts](file:///C:/Users/Administrator/downloads/Voca-Coze/src/app/api/admin/vocab/route.ts)）：对 `result.results` 执行 `.map(serializeVocabRow)`；
+4. `GET /api/admin/vocab/word`（[src/app/api/admin/vocab/word/route.ts](file:///C:/Users/Administrator/downloads/Voca-Coze/src/app/api/admin/vocab/word/route.ts)）：对单条 `word` 执行 `serializeVocabRow(word)`。
+5. 另：`GET /api/learn/overview` 自带 SQL 聚合，通过 `COALESCE(NULLIF(tier, ''), 'high')` 保持与 `serializeVocabRow` 完全一致的容错口径。
+
 #### 4.1 [MODIFY] `src/app/api/admin/vocab/route.ts`
 
 1. **`GET`**：增加可选 `?tier=high|mid|low` 过滤，结果统一用 `serializeVocabRow` 序列化：
@@ -1226,10 +1244,10 @@ export function selectSessionWords(
        )
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(semester_id, word) DO UPDATE SET
-         phonetic     = COALESCE(excluded.phonetic, vocab_words.phonetic),
+         phonetic     = COALESCE(NULLIF(excluded.phonetic, ''), vocab_words.phonetic),
          meaning      = excluded.meaning,
-         example_en   = COALESCE(excluded.example_en, vocab_words.example_en),
-         example_cn   = COALESCE(excluded.example_cn, vocab_words.example_cn),
+         example_en   = COALESCE(NULLIF(excluded.example_en, ''), vocab_words.example_en),
+         example_cn   = COALESCE(NULLIF(excluded.example_cn, ''), vocab_words.example_cn),
          tier         = CASE WHEN ? = 1 THEN excluded.tier ELSE vocab_words.tier END,
          collocations = CASE WHEN ? = 1 THEN excluded.collocations ELSE vocab_words.collocations END,
          word_forms   = CASE WHEN ? = 1 THEN excluded.word_forms ELSE vocab_words.word_forms END,
@@ -1446,7 +1464,7 @@ for (const p of progressRows) {
    - 其他模式且 `stepFeedback` 存在：
      - 若 `stepFeedback.stayOnSameWord`（高频惩罚连拼未满 3 次）：`setStepFeedback(null)` 留在本词继续拼；
      - 否则 `nextCard(sessionWordsRef.current, queueRef.current)`。
-6. **音频副作用修改**（原第 365 行）：
+6. **音频副作用修改**（位于 `src/app/VocabAppContent.tsx:370-376`，即 study 视图监听 `[currentWord?.id, mode]` 并调用 `playWord` 的 `useEffect`）：
    ```ts
    useEffect(() => {
      if (currentWord?.id && (mode === 'learn' || mode === 'quiz')) {
@@ -1455,6 +1473,7 @@ for (const p of progressRows) {
      }
    }, [currentWord?.id, mode]);
    ```
+   > **跨会话惩罚说明（既有行为保持不变）**：`/api/progress` 的 `user_progress` 写入列不包含 `penalty_progress` 且未完成词不落库，因此惩罚连拼/巩固仅在当前学习会话内生效，**不支持跨刷新/跨会话续接惩罚计数**，执行时勿额外改写 `/api/progress` 表结构。
 7. **Study 顶部条与底部按钮**：
    - 顶部进度右侧展示 `<TierBadge tier={currentWord.tier} compact />` 与 `TIER_CONFIG[currentWord.tier].goalLabel`；
    - 惩罚条文案按层级动态显示：`🔥 强化中 (${currentWord.penaltyProgress}/${currentWord.penaltyTarget})`；
@@ -1473,6 +1492,8 @@ for (const p of progressRows) {
 ### 模块 6：管理后台改造
 
 #### [MODIFY] `src/app/admin/page.tsx`
+
+0. **同步本地 `Word` 接口**：文件顶部（`:24-33`）使用了本地 `interface Word`（而非复用 `@/lib/types`），须改为直接 `import type { VocabWord } from '@/lib/types'`，或在本地 `Word` 接口同步补齐 `tier`、`collocations`、`word_forms`、`usage_note`、`exercises` 字段。
 
 1. **导入解析器升级（兼容多行扩展 JSON + 旧逐行格式）**：
    ```ts
@@ -1519,7 +1540,8 @@ for (const p of progressRows) {
 #### [NEW] `scripts/vocab-enrich-tool.mjs`
 纯 Node ESM 脚本（零第三方依赖），提供 2 个子命令：
 1. `node scripts/vocab-enrich-tool.mjs split <input.txt|json> [--batch 50] [--out ./tmp-batches]`
-   - 支持读取后台导出的 JSON 或历史 `.txt`（如 `assets/vocab_fixed.txt`）；
+   - 支持读取后台导出的标准 JSON 或历史 `.txt`（如 `assets/vocab_fixed.txt`，该文件为 548 行无引号键的 JS 对象字面量，如 `{ w: "luckily", p: "...", m: "...", ex: "...", exc: "..." },`，直接 `JSON.parse` 必失败）；
+   - **宽容解析策略**：先尝试标准 `JSON.parse`；若失败，则逐行剔除 `[` / `]` 与行尾逗号，提取以 `{` 开头的行，通过 Node `vm.runInNewContext('(' + cleanLine + ')', Object.create(null), { timeout: 50 })`（或受控正则键加引号规范化）解析为对象，并复用与后台一致的重复字段校验；
    - 输出 `batch-01.json`, `batch-02.json`, ...，每批默认 50 词（方便直接贴给大模型，不截断输出）。
 2. `node scripts/vocab-enrich-tool.mjs validate <fileOrDir> [--merge merged-import.json]`
    - 逐条强校验：
@@ -1547,14 +1569,14 @@ for (const p of progressRows) {
 覆盖：
 - `normalizeTier` / `parseTierStrict` 所有英文/数字/中文别名及非法值兜底；
 - `serializeVocabRow` 对 `null`、空字符串、合法 JSON、损坏 JSON 的容错；
-- `normalizeImportWord` 兼容旧简写与扩展字段，并正确设置 `hasTier/hasCollocations/hasWordForms/hasUsageNote/hasExercises` 标记；
+- `normalizeImportWord` 兼容旧简写与扩展字段，并正确设置 `hasTier/hasCollocations/hasWordForms/hasUsageNote/hasExercises` 标记；**回归用例**：`phonetic`/`example_en`/`example_cn` 为纯空白串（如 `"   "`）时必须归一化为 `null` 而非 `""`；
 - `formatCollocationsText`/`parseCollocationsText` 与 `formatWordFormsText`/`parseWordFormsText` 往返无损。
 
 #### [NEW] `tests/tier-engine.test.mts`
 覆盖：
 - **三档路径规划**：
-  - `high` 新词 `['learn','quiz','spell']`；普通复习 `['quiz','spell']`；`interval>=3` 且有搭配/词形题复习 `['transform']`；
-  - `mid` 有 `transform` 时新词 `['learn','context_quiz','transform']`，无 `transform` 但有例句时 `['learn','quiz','context_quiz']`，无例句时降级 `['learn','quiz']`；
+  - `high` 新词 `['learn','quiz','spell']`；普通复习 `['quiz','spell']`；`interval>=3` 且有搭配/词形题复习 `['transform']`；**`interval>=3` 但无搭配/词形题复习时回落 `['quiz','spell']`**；
+  - `mid` 有 `transform` 且有例句时新词 `['learn','context_quiz','transform']`；**有 `transform` 但无可挖空例句时新词 `['learn','quiz','transform']`**；无 `transform` 但有例句时 `['learn','quiz','context_quiz']`；无例句时降级 `['learn','quiz']`；
   - `low` 新词 `['learn','quiz']`，复习 `['quiz']`（确认完全不含 `spell`）。
 - **正则自动挖空与防泄密**：
   - `"Separate the white clothes."` 自动挖空且选项统一小写 `"separate"`，不泄露句首大写；
@@ -1572,6 +1594,10 @@ for (const p of progressRows) {
 ```powershell
 # 1. 运行全部核心单元测试
 node --test tests/vocab-schema.test.mts tests/tier-engine.test.mts
+# 注：若受限沙箱阻止 node --test 创建子进程（spawn EPERM，属沙箱环境限制而非代码错误），
+# 改用进程内隔离执行：
+# node --test --test-isolation=none tests/vocab-schema.test.mts tests/tier-engine.test.mts
+# 或分别直跑单文件：node tests/vocab-schema.test.mts ; node tests/tier-engine.test.mts
 
 # 2. 验证离线词库工具能解析现有 assets/vocab_fixed.txt
 node scripts/vocab-enrich-tool.mjs split assets/vocab_fixed.txt --batch 50 --out "$env:TEMP\voca-split-test"
@@ -1585,9 +1611,15 @@ node scripts/vocab-enrich-tool.mjs split assets/vocab_fixed.txt --batch 50 --out
 # 5. 检查仓库状态，确认无临时文件或无关文件混入
 git status --short
 ```
+> **Cloudflare Pages / OpenNext 兼容性提示**：本机 Windows 环境未安装 `bash` 与 `pnpm`，因此本地以 `next.cmd build` 验收；请确保 `src/` 下所有页面与 API 路由不引入 `fs`/`child_process`/`vm` 等 Node 专属模块（离线工具放在 `scripts/`），推送 `main` 后在 Cloudflare Pages Linux 构建流中确认 `scripts/build.sh`（OpenNext）构建通过。本地如需检查 D1，直接使用 `.\node_modules\.bin\wrangler.cmd d1 execute ...`（无需运行 `scripts/check-d1.sh`）。
 
 ### 4.3 线上上线与手工验收顺序
-1. **先执行 D1 迁移**：在 Cloudflare D1 对 `vocab-app-db` 执行 `d1/migrations/002_vocab_tiers.sql`。
+1. **先执行 D1 迁移**：在 Cloudflare D1 对 `vocab-app-db` 执行 `d1/migrations/002_vocab_tiers.sql`：
+   ```powershell
+   # 线上库（本地开发库将 --remote 替换为 --local）
+   .\node_modules\.bin\wrangler.cmd d1 execute vocab-app-db --remote --file d1/migrations/002_vocab_tiers.sql
+   ```
+   （或直接在 Cloudflare 控制台 → D1 → `vocab-app-db` → Console 粘贴该文件执行。）
 2. **推送触发部署**：执行 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/gh-push.ps1`（推送前先确认 `git status` 干净）。
 3. **后台验收**：
    - 登录 `/admin` → 在单词列表筛选考频、勾选批量改层级、编辑单个词的搭配/词形/辨析、导出 JSON 并以**非清空模式**重新导入验证进度无损。
