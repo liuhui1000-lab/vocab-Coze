@@ -57,6 +57,11 @@ export interface VocabWordRow {
   example_en: string | null;
   example_cn: string | null;
   order: number;
+  tier?: string | null;
+  collocations?: string | null;
+  word_forms?: string | null;
+  usage_note?: string | null;
+  exercises?: string | null;
   created_at: string;
 }
 

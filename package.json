@@ -11,6 +11,7 @@
     "preinstall": "npx only-allow pnpm",
     "lint": "eslint",
     "start": "bash ./scripts/start.sh",
+    "test": "node --test tests/vocab-schema.test.mts tests/tier-engine.test.mts",
     "ts-check": "tsc -p tsconfig.json"
   },
   "dependencies": {

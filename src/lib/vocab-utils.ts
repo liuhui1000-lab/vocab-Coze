@@ -1,4 +1,6 @@
 // Utility functions for vocabulary app
+import type { WordWithProgress } from './types.ts';
+import { TIER_CONFIG, type WordTier } from './vocab-schema.ts';
 
 // 获取当前学习日的基准时间（凌晨4点作为一天的分界）
 // 如果当前时间 < 04:00，则算作"昨天"的学习日
@@ -43,6 +45,8 @@ export function getStudyDayString(): string {
 //   - 答对：+0.1（内部+1），最高2.5
 //   - 答错：-0.2（内部-2），最低1.3
 //   - 惩罚模式完成：EF不变（答错时已-0.2）
+//   - 分层差异（见 TIER_CONFIG）：low 档答错/惩罚扣减 -0.1，high/mid 档 -0.2；
+//     新词初始间隔 high/mid=3 天、low=4 天
 //
 // 惩罚模式规则：
 //   - 当天答错 → 必须连续3次正确才能过
@@ -53,55 +57,38 @@ export function getStudyDayString(): string {
 //   - 答错 → EF-0.2，进入当天的惩罚模式，interval=1
 export function calculateNextReview(
   success: boolean,
-  currentEf: number,      // 内部存储值，25表示2.5
+  currentEf: number,
   currentInterval: number,
   isNewWord: boolean = false,
-  failureCount: number = 0,
-  justFinishedPenalty: boolean = false  // 刚完成惩罚模式
+  failureCount: number = 0, // 历史保留形参（当前算法未直接使用，勿删以保签名兼容）
+  justFinishedPenalty: boolean = false,
+  tier: WordTier = 'high'
 ): { ef: number; interval: number; nextReview: string } {
+  const cfg = TIER_CONFIG[tier] ?? TIER_CONFIG.high;
   let ef = currentEf;
   let interval = currentInterval;
-  
+
   if (success) {
     if (justFinishedPenalty) {
-      // 惩罚模式完成：最初答错了，所以 EF -0.2（内部 -2），最低 1.3；interval 固定为 1
-      ef = Math.max(13, ef - 2);
+      ef = Math.max(13, ef + cfg.penaltyEfDelta); // high/mid: -2, low: -1
       interval = 1;
     } else {
-      // 先更新EF（答对+0.1）
-      ef = Math.min(25, ef + 1);
-      
+      ef = Math.min(25, ef + cfg.correctEfDelta);
       if (isNewWord) {
-        // 新词第一次答对：interval固定为3
-        interval = 3;
+        interval = cfg.newWordInterval; // high/mid: 3, low: 4
       } else {
-        // 正常复习答对：用新的EF计算interval
-        interval = Math.ceil(interval * (ef / 10));
+        interval = Math.ceil(Math.max(1, interval) * (ef / 10));
       }
     }
   } else {
-    // 答错：EF-0.2，interval=1
-    ef = Math.max(13, ef - 2);
+    ef = Math.max(13, ef + cfg.wrongEfDelta);
     interval = 1;
   }
-  
-  // 计算下次复习日期
+
   const baseDate = getStudyDayDate();
   const nextReviewDate = new Date(baseDate);
   nextReviewDate.setDate(nextReviewDate.getDate() + interval);
   const nextReview = formatDate(nextReviewDate);
-  
-  console.log('[calculateNextReview]', {
-    success,
-    isNewWord,
-    justFinishedPenalty,
-    currentEf: currentEf / 10,
-    newEf: ef / 10,
-    currentInterval,
-    newInterval: interval,
-    nextReview
-  });
-  
   return { ef, interval, nextReview };
 }
 
@@ -233,4 +220,4 @@ function getAnswerVariants(correctAnswer: string): string[] {
   return variants;
 }
 
-import type { WordWithProgress } from '@/lib/types';
+

@@ -1,4 +1,5 @@
 // Types for the vocabulary app
+import type { WordTier, WordCollocation, WordForm, WordExercise, StudyMode } from './vocab-schema.ts';
 
 export interface Semester {
   id: number;
@@ -11,15 +12,20 @@ export interface Semester {
 }
 
 export interface VocabWord {
-  id: number;
-  semester_id: number;
-  word: string;
-  phonetic: string | null;
-  meaning: string;
-  example_en: string | null;
-  example_cn: string | null;
-  order: number;
-  created_at: string;
+  id: number;                    // [既有]
+  semester_id: number;           // [既有]
+  word: string;                  // [既有]
+  phonetic: string | null;       // [既有]
+  meaning: string;               // [既有]
+  example_en: string | null;     // [既有]
+  example_cn: string | null;     // [既有]
+  order: number;                 // [既有]
+  tier: WordTier;                // [新增]
+  collocations: WordCollocation[]; // [新增]
+  word_forms: WordForm[];        // [新增]
+  usage_note: string | null;     // [新增]
+  exercises: WordExercise[];     // [新增]
+  created_at: string;            // [既有]
 }
 
 export interface UserProgress {
@@ -68,8 +74,12 @@ export interface AppState {
 
 // Session word for learning
 export interface SessionWord extends WordWithProgress {
-  tempStep: number;
-  inPenalty: boolean;
-  penaltyProgress: number;
-  isNewThisSession: boolean;
+  tempStep: number;              // [既有] 0=未开始, 1=进行中, 2=本轮已完成（保持既有统计与结算兼容）
+  studySteps: StudyMode[];       // [新增] 本词本轮需要完成的题型序列
+  stepIndex: number;             // [新增] 当前所处 studySteps 下标
+  penaltyMode: StudyMode;        // [新增] 错题惩罚所用的题型
+  penaltyTarget: number;         // [新增] 惩罚达标次数（high=3, mid=2, low=1）
+  inPenalty: boolean;            // [既有]
+  penaltyProgress: number;       // [既有]
+  isNewThisSession: boolean;     // [既有]
 }
