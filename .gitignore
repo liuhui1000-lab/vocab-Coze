@@ -97,5 +97,9 @@ Desktop.ini
 .vercel
 .turbo
 
+# 本机凭据（GitHub token 等），只存在本机，绝不提交
+.secrets/
+gh-token.txt
+
 .coze-logs
 .cozeproj/reduction
