@@ -39,6 +39,11 @@ CREATE TABLE IF NOT EXISTS vocab_words (
     example_en TEXT,
     example_cn TEXT,
     "order" INTEGER NOT NULL DEFAULT 0,
+    tier TEXT NOT NULL DEFAULT 'high',
+    collocations TEXT,
+    word_forms TEXT,
+    usage_note TEXT,
+    exercises TEXT,
     created_at TEXT DEFAULT (datetime('now')),
     FOREIGN KEY (semester_id) REFERENCES semesters(id) ON DELETE CASCADE
 );
@@ -47,6 +52,8 @@ CREATE INDEX IF NOT EXISTS idx_vocab_semester_id ON vocab_words(semester_id);
 CREATE INDEX IF NOT EXISTS idx_vocab_word ON vocab_words(word);
 -- 唯一约束：同一分类内单词不重复（跨分类允许同词；一词多义合并进 meaning 字段，用分号分隔）
 CREATE UNIQUE INDEX IF NOT EXISTS idx_vocab_semester_word ON vocab_words(semester_id, word);
+CREATE INDEX IF NOT EXISTS idx_vocab_tier ON vocab_words(tier);
+CREATE INDEX IF NOT EXISTS idx_vocab_semester_tier ON vocab_words(semester_id, tier);
 
 -- 4. 创建用户进度表
 CREATE TABLE IF NOT EXISTS user_progress (
