@@ -192,7 +192,9 @@ function buildWf(e) {
     else out.push({ form: hint, label: '?', cn: '' });
   }
   for (const f of e.forms_raw || []) {
-    out.push({ form: f.form, label: f.label || '', cn: f.cn || '' });
+    const label = String(f.label ?? '').trim();
+    if (!label) continue; // validate 阻断项：wf 项缺非空 label 时丢弃
+    out.push({ form: f.form, label, cn: f.cn || '' });
   }
   return out;
 }

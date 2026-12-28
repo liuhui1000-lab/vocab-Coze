@@ -16,14 +16,20 @@ const out = path.resolve(String(flags.out ?? 'snapshots/vocab-snapshot-post-stag
 const base = process.env.VOCA_BASE || 'https://voca.yq-info.com.cn';
 
 const oldPath = 'snapshots/vocab-snapshot-20261228.json';
-let sids = [6, 7, 8, 9, 10, 12, 14, 15];
+let sids = [6, 7, 8, 9, 10, 12, 14, 15, 16];
 if (fs.existsSync(oldPath)) {
   try {
     const old = JSON.parse(fs.readFileSync(oldPath, 'utf8'));
     const arr = Array.isArray(old) ? old : old.words || [];
-    sids = [...new Set([...(arr.map((w) => w.sid).filter((s) => s != null)), 6, 7, 8, 9, 10, 12, 14, 15])].sort((a, b) => a - b);
+    sids = [...new Set([...(arr.map((w) => w.sid).filter((s) => s != null)), ...sids])].sort((a, b) => a - b);
   } catch {}
 }
+try {
+  const res = await fetch(`${base}/api/semesters`);
+  const d = await res.json();
+  const list = d.semesters || d;
+  if (Array.isArray(list)) sids = [...new Set([...sids, ...list.map((s) => s.id)])].sort((a, b) => a - b);
+} catch {}
 
 const parseMaybe = (v) => {
   if (v == null) return v;
