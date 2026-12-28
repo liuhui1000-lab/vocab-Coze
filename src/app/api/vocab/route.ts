@@ -1,9 +1,12 @@
 import { NextResponse } from 'next/server';
 import { getDB } from '@/lib/db-helpers';
+import { normalizeImportWord, serializeVocabRow } from '@/lib/vocab-schema';
+import type { NormalizedImportWord } from '@/lib/vocab-schema';
 
 
 // POST - 批量导入单词
 // 格式: { semesterId: number, words: Array<{w, p, m, ex, exc}> }
+// 扩展格式（可选）: { w, p, m, ex, exc, t/tier, col/collocations, wf/word_forms, note/usage_note, exq/exercises }
 export async function POST(request: Request) {
   try {
     const body = await request.json();
@@ -59,19 +62,13 @@ export async function POST(request: Request) {
       startOrder = (maxOrderResult as any).max_order + 1;
     }
 
-    // 转换单词格式
-    const wordsToInsert = words.map((w: any, idx: number) => ({
-      semester_id: semesterId,
-      word: w.w || w.word,
-      phonetic: w.p || w.phonetic || null,
-      meaning: w.m || w.meaning,
-      example_en: w.ex || w.exampleEn || w.example_en || null,
-      example_cn: w.exc || w.exampleCn || w.example_cn || null,
-      order: startOrder + idx,
-    }));
+    // 归一化单词格式（兼容旧简写与考频/深度元数据扩展字段）
+    const normalized = words
+      .map((w: any, idx: number) => ({ item: normalizeImportWord(w), idx }))
+      .filter((x): x is { item: NormalizedImportWord; idx: number } => x.item !== null);
 
     // 过滤掉无效数据
-    const validWords = wordsToInsert.filter(w => w.word && w.meaning);
+    const validWords = normalized;
 
     if (validWords.length === 0) {
       return NextResponse.json({ 
@@ -83,27 +80,52 @@ export async function POST(request: Request) {
     let insertedCount = 0;
     const errors = [];
 
-    for (const word of validWords) {
+    for (const entry of validWords) {
+      const item = entry.item;
       try {
+        // ON CONFLICT：同分类同名词条已存在时原地无损刷新（旧词表重导不清空已维护的考频/深度元数据）
         await db
           .prepare(`
-            INSERT INTO vocab_words (semester_id, word, phonetic, meaning, example_en, example_cn, "order")
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO vocab_words (
+              semester_id, word, phonetic, meaning, example_en, example_cn, "order",
+              tier, collocations, word_forms, usage_note, exercises
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(semester_id, word) DO UPDATE SET
+              phonetic     = COALESCE(NULLIF(excluded.phonetic, ''), vocab_words.phonetic),
+              meaning      = excluded.meaning,
+              example_en   = COALESCE(NULLIF(excluded.example_en, ''), vocab_words.example_en),
+              example_cn   = COALESCE(NULLIF(excluded.example_cn, ''), vocab_words.example_cn),
+              tier         = CASE WHEN ? = 1 THEN excluded.tier ELSE vocab_words.tier END,
+              collocations = CASE WHEN ? = 1 THEN excluded.collocations ELSE vocab_words.collocations END,
+              word_forms   = CASE WHEN ? = 1 THEN excluded.word_forms ELSE vocab_words.word_forms END,
+              usage_note   = CASE WHEN ? = 1 THEN excluded.usage_note ELSE vocab_words.usage_note END,
+              exercises    = CASE WHEN ? = 1 THEN excluded.exercises ELSE vocab_words.exercises END
           `)
           .bind(
-            word.semester_id,
-            word.word,
-            word.phonetic,
-            word.meaning,
-            word.example_en,
-            word.example_cn,
-            word.order
+            semesterId,
+            item.word,
+            item.phonetic,
+            item.meaning,
+            item.example_en,
+            item.example_cn,
+            startOrder + entry.idx,
+            item.tier,
+            item.collocationsJson,
+            item.wordFormsJson,
+            item.usageNote,
+            item.exercisesJson,
+            item.hasTier ? 1 : 0,
+            item.hasCollocations ? 1 : 0,
+            item.hasWordForms ? 1 : 0,
+            item.hasUsageNote ? 1 : 0,
+            item.hasExercises ? 1 : 0
           )
           .run();
         
         insertedCount++;
       } catch (err) {
-        errors.push(`单词 "${word.word}": ${String(err)}`);
+        errors.push(`单词 "${item.word}": ${String(err)}`);
       }
     }
 
@@ -139,7 +161,10 @@ export async function GET(request: Request) {
       .bind(parseInt(semesterId))
       .all();
 
-    return NextResponse.json({ words: result.results, count: result.results.length });
+    return NextResponse.json({
+      words: result.results.map((r) => serializeVocabRow(r as Record<string, any>)),
+      count: result.results.length,
+    });
   } catch (error) {
     console.error('Error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

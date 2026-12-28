@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getDB, getVocabWords } from '@/lib/db-helpers';
+import { serializeVocabRow } from '@/lib/vocab-schema';
 
 
 export async function GET(
@@ -10,8 +11,11 @@ export async function GET(
     const { semesterId } = await params;
     const db = getDB();
     const words = await getVocabWords(db, parseInt(semesterId));
-    
-    return NextResponse.json({ words });
+
+    // 统一序列化：collocations / word_forms / exercises 反序列化为数组，空 tier 归一 'high'
+    return NextResponse.json({
+      words: words.map((w) => serializeVocabRow(w as Record<string, any>)),
+    });
   } catch (error) {
     console.error('Error fetching vocab words:', error);
     

@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getDB } from '@/lib/db-helpers';
 import { verifySessionToken, getCookieFromRequest, SESSION_COOKIE, verifyDeviceToken, DEVICE_COOKIE } from '@/lib/auth';
+import { normalizeTier } from '@/lib/vocab-schema';
+import type { WordTier } from '@/lib/vocab-schema';
 
 // GET - 学情总览（登录用户或匿名设备用户均可访问；按 cookie 身份解析）
 // 返回：全局汇总、各分类明细、全部学习过的词（供词表/巩固视图使用，可选 ?includeWords=1）
@@ -53,7 +55,7 @@ export async function GET(request: Request) {
     const progressResult = await db
       .prepare(`
         SELECT p.word_id, p.semester_id, p.state, p.next_review, p.in_penalty, p.penalty_progress, p.failure_count,
-               w.word, w.meaning
+               w.word, w.meaning, COALESCE(NULLIF(w.tier, ''), 'high') AS tier
         FROM user_progress p
         JOIN vocab_words w ON w.id = p.word_id
         WHERE p.username = (SELECT username FROM users WHERE id = ?)
@@ -61,6 +63,15 @@ export async function GET(request: Request) {
       .bind(userId)
       .all<any>();
     const progressRows = progressResult.results || [];
+
+    // 3.5) 全库按考频层级统计词数（口径与 serializeVocabRow 完全一致）
+    const tierTotalsResult = await db
+      .prepare(`
+        SELECT COALESCE(NULLIF(tier, ''), 'high') AS tier, COUNT(*) AS total
+        FROM vocab_words
+        GROUP BY COALESCE(NULLIF(tier, ''), 'high')
+      `)
+      .all<any>();
 
     // 4) 累计统计（study_stats）
     const statsResult = await db
@@ -137,6 +148,33 @@ export async function GET(request: Request) {
       }
     }
 
+    // 按考频层级聚合（总词数来自词表，学习数据来自当前用户进度）
+    const byTierMap = new Map<
+      WordTier,
+      { tier: WordTier; total_words: number; learned: number; due_today: number; penalty: number }
+    >([
+      ['high', { tier: 'high', total_words: 0, learned: 0, due_today: 0, penalty: 0 }],
+      ['mid', { tier: 'mid', total_words: 0, learned: 0, due_today: 0, penalty: 0 }],
+      ['low', { tier: 'low', total_words: 0, learned: 0, due_today: 0, penalty: 0 }],
+    ]);
+
+    for (const r of tierTotalsResult.results || []) {
+      const t = normalizeTier(r.tier, 'high');
+      const agg = byTierMap.get(t);
+      if (agg) agg.total_words += Number(r.total || 0);
+    }
+
+    for (const p of progressRows) {
+      const t = normalizeTier(p.tier, 'high');
+      const agg = byTierMap.get(t);
+      if (!agg) continue;
+      if (p.state !== 'new') {
+        agg.learned++;
+        if (p.next_review && String(p.next_review).slice(0, 10) <= today) agg.due_today++;
+      }
+      if (Number(p.in_penalty) === 1) agg.penalty++;
+    }
+
     const overview = {
       total_words: Array.from(wordCountMap.values()).reduce((a, b) => a + b.total, 0),
       learned: learnedTotal,
@@ -146,6 +184,7 @@ export async function GET(request: Request) {
       review_count: reviewTotal,
       last_study: lastStudy,
       by_semester: Array.from(bySemester.values()),
+      by_tier: (['high', 'mid', 'low'] as WordTier[]).map((t) => byTierMap.get(t)!),
     };
 
     const payload: any = { overview };
@@ -157,6 +196,7 @@ export async function GET(request: Request) {
           semester_id: Number(p.semester_id),
           word: p.word,
           meaning: p.meaning,
+          tier: normalizeTier(p.tier, 'high'),
           state: p.state,
           due: !!(p.next_review && String(p.next_review).slice(0, 10) <= today),
           penalty: Number(p.in_penalty) === 1,

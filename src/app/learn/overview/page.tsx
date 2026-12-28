@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { TIER_CONFIG, WORD_TIERS, type WordTier } from '@/lib/vocab-schema';
 
 interface SemesterStat {
   id: number;
@@ -27,6 +28,16 @@ interface Overview {
   review_count: number;
   last_study: string | null;
   by_semester: SemesterStat[];
+  by_tier?: TierStat[];
+}
+
+// 按考频分档的掌握情况（接口未下发时该卡片整体隐藏）
+interface TierStat {
+  tier: WordTier;
+  total_words: number;
+  learned: number;
+  due_today: number;
+  penalty: number;
 }
 
 const SESSION_KEY = 'vocab_overview';
@@ -178,6 +189,47 @@ export default function LearnOverviewPage() {
                 </div>
               </div>
             </div>
+
+            {/* 按考频掌握进度 */}
+            {overview.by_tier && overview.by_tier.length > 0 && (
+              <div className="bg-white rounded-2xl shadow-sm border border-indigo-100 p-4">
+                <h2 className="font-semibold text-indigo-700 mb-3 text-sm">按考频掌握进度</h2>
+                <div className="space-y-3">
+                  {WORD_TIERS.map((tier) => {
+                    const stat = overview.by_tier?.find((t) => t.tier === tier);
+                    if (!stat) return null;
+                    const cfg = TIER_CONFIG[tier];
+                    const pct =
+                      stat.total_words > 0
+                        ? Math.min(100, Math.round((stat.learned / stat.total_words) * 100))
+                        : 0;
+                    return (
+                      <div key={tier}>
+                        <div className="flex items-center justify-between text-sm">
+                          <span className="font-medium text-indigo-800">
+                            {cfg.label}
+                            <span className="ml-1 text-[10px] font-normal text-indigo-400">{cfg.goalLabel}</span>
+                          </span>
+                          <span className="text-indigo-400 text-xs">
+                            {stat.learned}/{stat.total_words}
+                            {stat.due_today > 0 && (
+                              <span className="text-amber-500"> · 待复习{stat.due_today}</span>
+                            )}
+                            {stat.penalty > 0 && <span className="text-red-400"> · 惩罚{stat.penalty}</span>}
+                          </span>
+                        </div>
+                        <div className="h-2 bg-indigo-50 rounded-full mt-1 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${cfg.barColorClass}`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* 分类明细 */}
             <div className="bg-white rounded-2xl shadow-sm border border-indigo-100 p-4">

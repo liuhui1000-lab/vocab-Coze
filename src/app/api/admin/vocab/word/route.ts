@@ -1,5 +1,28 @@
 import { NextResponse } from 'next/server';
 import { getDB } from '@/lib/db-helpers';
+import { normalizeImportWord, parseTierStrict, serializeVocabRow } from '@/lib/vocab-schema';
+
+// 把数组 / JSON 文本统一转成可入库的 JSON 字符串（空数组或空文本转 null）
+function toJsonArrayOrNull(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (Array.isArray(value)) {
+    return value.length > 0 ? JSON.stringify(value) : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return parsed.length > 0 ? JSON.stringify(parsed) : null;
+      }
+    } catch {
+      // 非 JSON 文本：原样保存，交由读取端容错
+    }
+    return trimmed;
+  }
+  return null;
+}
 
 // 验证管理员权限
 async function checkAdmin(db: any, username: string): Promise<{ success: boolean; error?: string }> {
@@ -24,7 +47,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: '需要管理员权限' }, { status: 403 });
     }
 
-    if (!word || !word.word || !word.meaning || !semesterId) {
+    if (!word || !semesterId) {
+      return NextResponse.json({ 
+        error: '缺少必填字段：word(单词), meaning(释义), semesterId(分类ID)' 
+      }, { status: 400 });
+    }
+
+    // 归一化：兼容 w/m 等旧简写与 tier/collocations/word_forms/usage_note/exercises 扩展字段
+    const normalized = normalizeImportWord(word);
+    if (!normalized) {
       return NextResponse.json({ 
         error: '缺少必填字段：word(单词), meaning(释义), semesterId(分类ID)' 
       }, { status: 400 });
@@ -51,11 +82,11 @@ export async function POST(request: Request) {
     // 查重：同一分类内不允许同名单词（唯一索引兜底，这里给出友好提示）
     const dup = await db
       .prepare('SELECT id FROM vocab_words WHERE semester_id = ? AND word = ?')
-      .bind(semesterId, word.word)
+      .bind(semesterId, normalized.word)
       .first();
 
     if (dup) {
-      return NextResponse.json({ error: `该分类下已存在单词 "${word.word}"` }, { status: 409 });
+      return NextResponse.json({ error: `该分类下已存在单词 "${normalized.word}"` }, { status: 409 });
     }
 
     // 获取当前最大order
@@ -68,21 +99,29 @@ export async function POST(request: Request) {
       ? (maxOrderResult as any).max_order + 1 
       : 0;
 
-    // 插入新单词
+    // 插入新单词（含考频层级与深度运用元数据）
     const result = await db
       .prepare(`
-        INSERT INTO vocab_words (semester_id, word, phonetic, meaning, example_en, example_cn, "order")
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO vocab_words (
+          semester_id, word, phonetic, meaning, example_en, example_cn, "order",
+          tier, collocations, word_forms, usage_note, exercises
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         RETURNING id
       `)
       .bind(
         semesterId,
-        word.word,
-        word.phonetic || null,
-        word.meaning,
-        word.example_en || word.exampleEn || null,
-        word.example_cn || word.exampleCn || null,
-        order
+        normalized.word,
+        normalized.phonetic,
+        normalized.meaning,
+        normalized.example_en,
+        normalized.example_cn,
+        order,
+        normalized.tier,
+        normalized.collocationsJson,
+        normalized.wordFormsJson,
+        normalized.usageNote,
+        normalized.exercisesJson
       )
       .first();
 
@@ -173,6 +212,47 @@ export async function PUT(request: Request) {
       values.push(word.example_cn || word.exampleCn || null);
     }
 
+    // 考频层级（经 parseTierStrict 校验，非法值直接报错，避免静默写坏数据）
+    if (word.tier !== undefined || word.t !== undefined) {
+      const rawTier = word.tier !== undefined ? word.tier : word.t;
+      const tier = parseTierStrict(rawTier);
+      if (!tier) {
+        return NextResponse.json({ error: '无效的考频层级' }, { status: 400 });
+      }
+      updates.push('tier = ?');
+      values.push(tier);
+    }
+
+    // 核心搭配（数组自动 JSON.stringify，空数组转 null）
+    if (word.collocations !== undefined || word.col !== undefined) {
+      const rawCol = word.collocations !== undefined ? word.collocations : word.col;
+      updates.push('collocations = ?');
+      values.push(toJsonArrayOrNull(rawCol));
+    }
+
+    // 词形变化
+    if (word.word_forms !== undefined || word.wordForms !== undefined || word.wf !== undefined) {
+      const rawWf =
+        word.word_forms !== undefined ? word.word_forms : word.wordForms !== undefined ? word.wordForms : word.wf;
+      updates.push('word_forms = ?');
+      values.push(toJsonArrayOrNull(rawWf));
+    }
+
+    // 辨析 / 考点
+    if (word.usage_note !== undefined || word.usageNote !== undefined || word.note !== undefined) {
+      const rawNote =
+        word.usage_note !== undefined ? word.usage_note : word.usageNote !== undefined ? word.usageNote : word.note;
+      updates.push('usage_note = ?');
+      values.push(typeof rawNote === 'string' ? rawNote.trim() || null : rawNote ? String(rawNote) : null);
+    }
+
+    // 深度运用题（数组或 JSON 文本）
+    if (word.exercises !== undefined || word.exq !== undefined) {
+      const rawEx = word.exercises !== undefined ? word.exercises : word.exq;
+      updates.push('exercises = ?');
+      values.push(toJsonArrayOrNull(rawEx));
+    }
+
     if (updates.length === 0) {
       return NextResponse.json({ error: '没有要更新的字段' }, { status: 400 });
     }
@@ -256,7 +336,9 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: '单词不存在' }, { status: 404 });
     }
 
-    return NextResponse.json({ word });
+    return NextResponse.json({
+      word: serializeVocabRow(word as Record<string, any>),
+    });
   } catch (error) {
     console.error('Error fetching word:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

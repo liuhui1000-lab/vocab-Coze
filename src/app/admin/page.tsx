@@ -1,7 +1,19 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { getStudyDayString } from '@/lib/vocab-utils';
+import { TierBadge } from '@/components/study/TierBadge';
+import {
+  TIER_CONFIG,
+  WORD_TIERS,
+  formatCollocationsText,
+  formatWordFormsText,
+  parseCollocationsText,
+  parseWordFormsText,
+  normalizeTier,
+  type WordTier,
+} from '@/lib/vocab-schema';
+import type { VocabWord } from '@/lib/types';
 
 interface User {
   id: number;
@@ -21,16 +33,8 @@ interface Semester {
   wordCount?: number;
 }
 
-interface Word {
-  id: number;
-  semester_id: number;
-  word: string;
-  phonetic: string | null;
-  meaning: string;
-  example_en: string | null;
-  example_cn: string | null;
-  order: number;
-}
+// 复用统一词条类型（含 tier / collocations / word_forms / usage_note / exercises）
+type Word = VocabWord;
 
 interface UserOverview {
   username: string;
@@ -40,6 +44,215 @@ interface UserOverview {
   learned_words: number;
   due_today: number;
   penalty_words: number;
+}
+
+// ==================== 导入 / 导出工具 ====================
+
+/** 空表单初始值（新增/编辑弹窗共用） */
+const EMPTY_WORD_FORM = {
+  word: '',
+  phonetic: '',
+  meaning: '',
+  example_en: '',
+  example_cn: '',
+  tier: 'high' as WordTier,
+  collocationsText: '',
+  wordFormsText: '',
+  usage_note: '',
+  exercisesJson: '',
+};
+
+/** 宽松解析数组字段：兼容 D1 中存为 JSON 字符串与已反序列化为数组两种形态 */
+function parseMaybeJsonArray(raw: unknown): any[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+/** 统计某个扩展字段的条目数（搭配 / 词形 / 练习题角标） */
+function countExtended(word: Word, key: 'collocations' | 'word_forms' | 'exercises'): number {
+  return parseMaybeJsonArray((word as any)[key]).length;
+}
+
+/** 把词表行转换为标准导入格式（w/p/m/ex/exc + t/col/wf/note/exq），可被后台与离线工具直接消费 */
+function toExportWord(row: any) {
+  return {
+    w: String(row?.word ?? ''),
+    p: row?.phonetic ?? '',
+    m: String(row?.meaning ?? ''),
+    ex: row?.example_en ?? '',
+    exc: row?.example_cn ?? '',
+    t: normalizeTier(row?.tier ?? row?.t, 'high'),
+    col: parseMaybeJsonArray(row?.collocations ?? row?.col),
+    wf: parseMaybeJsonArray(row?.word_forms ?? row?.wordForms ?? row?.wf),
+    note: row?.usage_note ?? row?.note ?? '',
+    exq: parseMaybeJsonArray(row?.exercises ?? row?.exq),
+  };
+}
+
+/**
+ * 导入解析器：
+ * 1) 优先标准 JSON.parse（支持多行嵌套 collocations / word_forms / exercises，也支持 { words: [...] }）；
+ * 2) 失败回落到历史逐行 JS 对象字面量格式（assets/vocab_fixed.txt，键名可不带引号），保持 100% 兼容。
+ */
+function parseImportPayload(rawText: string): { words: any[]; error?: string } {
+  const trimmed = rawText.trim();
+  if (!trimmed) return { words: [], error: '请输入单词数据' };
+
+  // ---------- 1) 标准 JSON ----------
+  try {
+    const parsed = JSON.parse(trimmed);
+    let list: any[] | null = null;
+    if (Array.isArray(parsed)) {
+      list = parsed;
+    } else if (parsed && typeof parsed === 'object' && Array.isArray((parsed as any).words)) {
+      list = (parsed as any).words;
+    }
+
+    if (list) {
+      if (list.length === 0) return { words: [], error: '没有找到有效的单词数据' };
+      const invalidWords: string[] = [];
+      list.forEach((w: any, idx: number) => {
+        const word = w?.w || w?.word;
+        const meaning = w?.m || w?.meaning;
+        if (!word || !meaning) {
+          invalidWords.push('第' + (idx + 1) + '个: ' + (word || '(缺少单词)'));
+        }
+      });
+      if (invalidWords.length > 0) {
+        return {
+          words: [],
+          error: '缺少必填字段: ' + invalidWords.slice(0, 3).join(', ') + (invalidWords.length > 3 ? '...' : ''),
+        };
+      }
+      return { words: list };
+    }
+  } catch {
+    // JSON 解析失败 → 继续尝试历史逐行格式
+  }
+
+  // ---------- 2) 历史逐行 JS 对象字面量格式 ----------
+  const lines = trimmed.split(/\r?\n/).filter((l) => l.trim());
+  const words: any[] = [];
+
+  // 第一步：检查重复字段等常见问题
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const lineNum = i + 1;
+
+    const fieldMatches = line.match(/\b(w|p|m|ex|exc)\s*:/g);
+    if (fieldMatches) {
+      const fieldCounts: Record<string, number> = {};
+      fieldMatches.forEach((f) => {
+        const fieldName = f.replace(/\s*:/, '').trim();
+        fieldCounts[fieldName] = (fieldCounts[fieldName] || 0) + 1;
+      });
+      for (const [field, count] of Object.entries(fieldCounts)) {
+        if (count > 1) {
+          return {
+            words: [],
+            error: '第 ' + lineNum + ' 行错误: 字段 "' + field + '" 重复出现\n\n' + line.trim(),
+          };
+        }
+      }
+    }
+  }
+
+  // 第二步：逐行解析
+  const errors: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const lineNum = i + 1;
+
+    // 清理行尾逗号
+    const cleanLine = line.trim().replace(/,\s*$/, '');
+
+    // 跳过数组括号
+    if (cleanLine === '[' || cleanLine === ']') continue;
+    if (!cleanLine.startsWith('{')) continue;
+
+    try {
+      const obj = new Function('return ' + cleanLine)();
+      if (obj && typeof obj === 'object') {
+        words.push(obj);
+      }
+    } catch (e) {
+      errors.push('第 ' + lineNum + ' 行: ' + (e as Error).message + '\n"' + line.trim().substring(0, 70) + '..."');
+    }
+  }
+
+  if (errors.length > 0) {
+    return {
+      words: [],
+      error:
+        '解析失败:\n\n' +
+        errors.slice(0, 2).join('\n\n') +
+        (errors.length > 2 ? '\n\n...还有 ' + (errors.length - 2) + ' 个错误' : ''),
+    };
+  }
+
+  if (words.length === 0) {
+    return { words: [], error: '没有找到有效的单词数据' };
+  }
+
+  // 检查必填字段
+  const invalidWords: string[] = [];
+  words.forEach((w: any, idx: number) => {
+    const word = w.w || w.word;
+    const meaning = w.m || w.meaning;
+    if (!word || !meaning) {
+      invalidWords.push('第' + (idx + 1) + '个: ' + (word || '(缺少单词)'));
+    }
+  });
+
+  if (invalidWords.length > 0) {
+    return {
+      words: [],
+      error: '缺少必填字段: ' + invalidWords.slice(0, 3).join(', ') + (invalidWords.length > 3 ? '...' : ''),
+    };
+  }
+
+  return { words };
+}
+
+/** 把表单状态转成后端提交用的词条对象（搭配/词形转结构化数组，练习题做 JSON 校验） */
+function buildWordPayload(form: typeof EMPTY_WORD_FORM): { payload: any; error?: string } {
+  const exercisesText = form.exercisesJson.trim();
+  let exercises: any[] = [];
+
+  if (exercisesText) {
+    try {
+      const parsed = JSON.parse(exercisesText);
+      if (!Array.isArray(parsed)) {
+        return { payload: null, error: '练习题 JSON 必须是数组，例如 [{"type":"context","sentence":"He ___ here.","answer":"is"}]' };
+      }
+      exercises = parsed;
+    } catch (e) {
+      return { payload: null, error: '练习题 JSON 解析失败：' + (e as Error).message };
+    }
+  }
+
+  return {
+    payload: {
+      word: form.word.trim(),
+      phonetic: form.phonetic.trim() || undefined,
+      meaning: form.meaning.trim(),
+      example_en: form.example_en.trim() || undefined,
+      example_cn: form.example_cn.trim() || undefined,
+      tier: form.tier,
+      collocations: parseCollocationsText(form.collocationsText),
+      word_forms: parseWordFormsText(form.wordFormsText),
+      usage_note: form.usage_note.trim(),
+      exercises,
+    },
+  };
 }
 
 export default function AdminPage() {
@@ -69,14 +282,12 @@ export default function AdminPage() {
   const [selectedWordSemester, setSelectedWordSemester] = useState<number | null>(null);
   const [editingWord, setEditingWord] = useState<Word | null>(null);
   const [showCreateWord, setShowCreateWord] = useState(false);
-  const [wordForm, setWordForm] = useState({
-    word: '',
-    phonetic: '',
-    meaning: '',
-    example_en: '',
-    example_cn: ''
-  });
+  const [wordForm, setWordForm] = useState({ ...EMPTY_WORD_FORM });
+  const [showAdvancedWordForm, setShowAdvancedWordForm] = useState(false);
   const [wordSearch, setWordSearch] = useState('');
+  // 考频筛选与批量选择
+  const [tierFilter, setTierFilter] = useState<'all' | WordTier>('all');
+  const [selectedWordIds, setSelectedWordIds] = useState<Set<number>>(new Set());
   
   // 编辑用户
   const [editingUser, setEditingUser] = useState<User | null>(null);
@@ -198,15 +409,133 @@ export default function AdminPage() {
       if (data.words) {
         setWords(data.words);
       }
+      setSelectedWordIds(new Set());
     } catch (e) {
       showMessage('error', '加载单词列表失败');
     }
   };
 
+  // 当前分类的三档词数统计
+  const tierCounts = useMemo(() => {
+    const counts: Record<WordTier, number> = { high: 0, mid: 0, low: 0 };
+    for (const w of words) {
+      counts[normalizeTier(w.tier, 'high')] += 1;
+    }
+    return counts;
+  }, [words]);
+
+  // 搜索 + 考频筛选后的列表
+  const filteredWords = useMemo(() => {
+    const q = wordSearch.trim().toLowerCase();
+    return words.filter((w) => {
+      if (tierFilter !== 'all' && normalizeTier(w.tier, 'high') !== tierFilter) return false;
+      if (!q) return true;
+      return (
+        (w.word || '').toLowerCase().includes(q) ||
+        (w.meaning || '').toLowerCase().includes(q)
+      );
+    });
+  }, [words, wordSearch, tierFilter]);
+
+  const allFilteredSelected =
+    filteredWords.length > 0 && filteredWords.every((w) => selectedWordIds.has(w.id));
+
+  const toggleWordSelection = (id: number) => {
+    setSelectedWordIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    setSelectedWordIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        filteredWords.forEach((w) => next.delete(w.id));
+      } else {
+        filteredWords.forEach((w) => next.add(w.id));
+      }
+      return next;
+    });
+  };
+
+  // 批量设置考频层级
+  const handleBulkSetTier = async (tier: WordTier) => {
+    const wordIds = Array.from(selectedWordIds);
+    if (wordIds.length === 0) return;
+
+    setLoading(true);
+
+    try {
+      const res = await fetch('/api/admin/vocab', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          adminUsername: currentUser!.username,
+          wordIds,
+          tier
+        })
+      });
+
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data?.success) {
+        showMessage('error', data?.error || `批量设置失败（HTTP ${res.status}）`);
+      } else {
+        showMessage('success', `已将 ${wordIds.length} 个单词设为「${TIER_CONFIG[tier].label}」`);
+        setSelectedWordIds(new Set());
+        if (selectedWordSemester) {
+          loadWords(selectedWordSemester);
+        }
+      }
+    } catch (e) {
+      showMessage('error', '网络错误');
+    }
+
+    setLoading(false);
+  };
+
+  // 导出当前分类为标准导入格式 JSON（供离线脚本 / AI 补全）
+  const handleExportSemesterJson = async (semesterId: number) => {
+    try {
+      const res = await fetch(`/api/admin/vocab?semesterId=${semesterId}`);
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data || !Array.isArray(data.words)) {
+        showMessage('error', data?.error || '导出失败');
+        return;
+      }
+
+      const payload = { words: data.words.map(toExportWord) };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `vocab-semester-${semesterId}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      showMessage('success', `已导出 ${payload.words.length} 个单词到 vocab-semester-${semesterId}.json`);
+    } catch (e) {
+      showMessage('error', '导出失败');
+    }
+  };
   // 创建新单词
   const handleCreateWord = async () => {
     if (!wordForm.word.trim() || !wordForm.meaning.trim() || !selectedWordSemester) {
       showMessage('error', '请填写单词和释义，并选择分类');
+      return;
+    }
+
+    const { payload, error } = buildWordPayload(wordForm);
+    if (error || !payload) {
+      showMessage('error', error || '表单数据有误');
       return;
     }
 
@@ -219,13 +548,7 @@ export default function AdminPage() {
         body: JSON.stringify({
           adminUsername: currentUser!.username,
           semesterId: selectedWordSemester,
-          word: {
-            word: wordForm.word.trim(),
-            phonetic: wordForm.phonetic.trim() || undefined,
-            meaning: wordForm.meaning.trim(),
-            example_en: wordForm.example_en.trim() || undefined,
-            example_cn: wordForm.example_cn.trim() || undefined
-          }
+          word: payload
         }),
       });
 
@@ -234,7 +557,8 @@ export default function AdminPage() {
       if (data.success) {
         showMessage('success', '单词创建成功');
         setShowCreateWord(false);
-        setWordForm({ word: '', phonetic: '', meaning: '', example_en: '', example_cn: '' });
+        setWordForm({ ...EMPTY_WORD_FORM });
+        setShowAdvancedWordForm(false);
         loadWords(selectedWordSemester);
         loadSemesters();
       } else {
@@ -251,6 +575,17 @@ export default function AdminPage() {
   const handleUpdateWord = async () => {
     if (!editingWord) return;
 
+    if (!wordForm.word.trim() || !wordForm.meaning.trim()) {
+      showMessage('error', '请填写单词和释义');
+      return;
+    }
+
+    const { payload, error } = buildWordPayload(wordForm);
+    if (error || !payload) {
+      showMessage('error', error || '表单数据有误');
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -260,13 +595,7 @@ export default function AdminPage() {
         body: JSON.stringify({
           adminUsername: currentUser!.username,
           id: editingWord.id,
-          word: {
-            word: wordForm.word.trim(),
-            phonetic: wordForm.phonetic.trim() || undefined,
-            meaning: wordForm.meaning.trim(),
-            example_en: wordForm.example_en.trim() || undefined,
-            example_cn: wordForm.example_cn.trim() || undefined
-          }
+          word: payload
         }),
       });
 
@@ -275,7 +604,8 @@ export default function AdminPage() {
       if (data.success) {
         showMessage('success', '单词更新成功');
         setEditingWord(null);
-        setWordForm({ word: '', phonetic: '', meaning: '', example_en: '', example_cn: '' });
+        setWordForm({ ...EMPTY_WORD_FORM });
+        setShowAdvancedWordForm(false);
         if (selectedWordSemester) {
           loadWords(selectedWordSemester);
         }
@@ -323,8 +653,15 @@ export default function AdminPage() {
       phonetic: word.phonetic || '',
       meaning: word.meaning,
       example_en: word.example_en || '',
-      example_cn: word.example_cn || ''
+      example_cn: word.example_cn || '',
+      tier: normalizeTier(word.tier, 'high'),
+      collocationsText: formatCollocationsText(parseMaybeJsonArray(word.collocations) as any),
+      wordFormsText: formatWordFormsText(parseMaybeJsonArray(word.word_forms) as any),
+      usage_note: word.usage_note || '',
+      exercisesJson:
+        countExtended(word, 'exercises') > 0 ? JSON.stringify(parseMaybeJsonArray(word.exercises), null, 2) : ''
     });
+    setShowAdvancedWordForm(false);
   };
 
   const handleLogin = async () => {
@@ -386,78 +723,16 @@ export default function AdminPage() {
       return;
     }
 
-    // 逐行解析，精确定位错误
-    const lines = vocabJson.trim().split('\n').filter(l => l.trim());
-    const words: any[] = [];
-    
-    // 第一步：检查重复字段等常见问题
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      const lineNum = i + 1;
-      
-      // 检查重复字段
-      const fieldMatches = line.match(/\b(w|p|m|ex|exc)\s*:/g);
-      if (fieldMatches) {
-        const fieldCounts: Record<string, number> = {};
-        fieldMatches.forEach(f => {
-          const fieldName = f.replace(/\s*:/, '').trim();
-          fieldCounts[fieldName] = (fieldCounts[fieldName] || 0) + 1;
-        });
-        for (const [field, count] of Object.entries(fieldCounts)) {
-          if (count > 1) {
-            showMessage('error', '第 ' + lineNum + ' 行错误: 字段 "' + field + '" 重复出现\n\n' + line.trim());
-            return;
-          }
-        }
-      }
-    }
-    
-    // 第二步：逐行解析
-    const errors: string[] = [];
-    
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      const lineNum = i + 1;
-      
-      // 清理行尾逗号
-      let cleanLine = line.trim().replace(/,\s*$/, '');
-      
-      // 跳过数组括号
-      if (cleanLine === '[' || cleanLine === ']') continue;
-      if (!cleanLine.startsWith('{')) continue;
-      
-      try {
-        const obj = new Function('return ' + cleanLine)();
-        if (obj && typeof obj === 'object') {
-          words.push(obj);
-        }
-      } catch (e) {
-        errors.push('第 ' + lineNum + ' 行: ' + (e as Error).message + '\n"' + line.trim().substring(0, 70) + '..."');
-      }
-    }
-    
-    if (errors.length > 0) {
-      showMessage('error', '解析失败:\n\n' + errors.slice(0, 2).join('\n\n') + (errors.length > 2 ? '\n\n...还有 ' + (errors.length - 2) + ' 个错误' : ''));
+    // 解析：优先标准 JSON（支持多行嵌套 collocations / word_forms / exercises），
+    // 失败则回落到历史逐行 JS 对象字面量格式（assets/vocab_fixed.txt 兼容）
+    const { words, error } = parseImportPayload(vocabJson);
+    if (error) {
+      showMessage('error', error);
       return;
     }
 
     if (words.length === 0) {
       showMessage('error', '没有找到有效的单词数据');
-      return;
-    }
-    
-    // 检查必填字段
-    const invalidWords: string[] = [];
-    words.forEach((w: any, idx: number) => {
-      const word = w.w || w.word;
-      const meaning = w.m || w.meaning;
-      if (!word || !meaning) {
-        invalidWords.push('第' + (idx + 1) + '个: ' + (word || '(缺少单词)'));
-      }
-    });
-    
-    if (invalidWords.length > 0) {
-      showMessage('error', '缺少必填字段: ' + invalidWords.slice(0, 3).join(', ') + (invalidWords.length > 3 ? '...' : ''));
       return;
     }
 
@@ -998,13 +1273,27 @@ export default function AdminPage() {
                   <span className="text-sm">清空该分类现有单词后导入</span>
                 </label>
 
-                <button
-                  onClick={handleImportVocab}
-                  disabled={loading}
-                  className="w-full py-3 bg-blue-500 text-white rounded-lg font-medium hover:bg-blue-600 disabled:opacity-50"
-                >
-                  {loading ? '导入中...' : '🚀 开始导入'}
-                </button>
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <button
+                    onClick={handleImportVocab}
+                    disabled={loading}
+                    className="flex-1 py-3 bg-blue-500 text-white rounded-lg font-medium hover:bg-blue-600 disabled:opacity-50"
+                  >
+                    {loading ? '导入中...' : '🚀 开始导入'}
+                  </button>
+                  <button
+                    onClick={() => selectedSemester && handleExportSemesterJson(selectedSemester)}
+                    disabled={!selectedSemester || loading}
+                    className="flex-1 py-3 border border-gray-300 text-gray-700 rounded-lg font-medium hover:bg-gray-50 disabled:opacity-50"
+                  >
+                    ⬇️ 导出当前分类 JSON
+                  </button>
+                </div>
+
+                <p className="text-xs text-gray-500 leading-relaxed">
+                  也可直接粘贴标准 JSON（数组或 <code>{'{"words": [...]}'}</code>），支持多行嵌套
+                  <code>t / col / wf / note / exq</code> 扩展字段；离线补全建议先「导出当前分类 JSON」再交给脚本或大模型。
+                </p>
               </div>
             </div>
           </div>
@@ -1016,15 +1305,25 @@ export default function AdminPage() {
             <div className="bg-white rounded-xl shadow p-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
                 <h2 className="text-lg font-bold">📝 单词列表</h2>
-                <button
-                  onClick={() => {
-                    setShowCreateWord(true);
-                    setWordForm({ word: '', phonetic: '', meaning: '', example_en: '', example_cn: '' });
-                  }}
-                  className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600"
-                >
-                  + 新增单词
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => selectedWordSemester && handleExportSemesterJson(selectedWordSemester)}
+                    disabled={!selectedWordSemester || loading}
+                    className="px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 disabled:opacity-50"
+                  >
+                    ⬇️ 导出当前分类 JSON
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShowCreateWord(true);
+                      setWordForm({ ...EMPTY_WORD_FORM });
+                      setShowAdvancedWordForm(false);
+                    }}
+                    className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600"
+                  >
+                    + 新增单词
+                  </button>
+                </div>
               </div>
 
               {/* 选择分类 */}
@@ -1047,16 +1346,75 @@ export default function AdminPage() {
                 </select>
               </div>
 
-              {/* 搜索框 */}
-              <div className="mb-4">
+              {/* 三档词数统计条（点击可快速筛选） */}
+              {selectedWordSemester && (
+                <div className="grid grid-cols-3 gap-3 mb-4">
+                  {WORD_TIERS.map((t) => {
+                    const cfg = TIER_CONFIG[t];
+                    const active = tierFilter === t;
+                    return (
+                      <button
+                        key={t}
+                        onClick={() => setTierFilter(active ? 'all' : t)}
+                        className={`text-left border rounded-lg px-4 py-3 ${
+                          active ? cfg.badgeClass : 'bg-white border-gray-200 hover:bg-gray-50'
+                        }`}
+                      >
+                        <div className="text-sm font-medium">{cfg.label}</div>
+                        <div className="text-2xl font-bold leading-tight">{tierCounts[t]}</div>
+                        <div className="text-xs opacity-70">{cfg.goalLabel}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* 搜索框 + 考频筛选 */}
+              <div className="flex flex-col sm:flex-row gap-3 mb-4">
                 <input
                   type="text"
                   value={wordSearch}
                   onChange={(e) => setWordSearch(e.target.value)}
                   placeholder="搜索单词..."
-                  className="w-full p-3 border rounded-lg"
+                  className="flex-1 w-full p-3 border rounded-lg"
                 />
+                <select
+                  value={tierFilter}
+                  onChange={(e) => setTierFilter(e.target.value as 'all' | WordTier)}
+                  className="p-3 border rounded-lg sm:w-64"
+                >
+                  <option value="all">全部考频（{words.length}）</option>
+                  {WORD_TIERS.map((t) => (
+                    <option key={t} value={t}>
+                      {TIER_CONFIG[t].label}（{tierCounts[t]}）
+                    </option>
+                  ))}
+                </select>
               </div>
+
+              {/* 批量操作条 */}
+              {selectedWordIds.size > 0 && (
+                <div className="mb-4 flex flex-wrap items-center gap-3 bg-blue-50 border border-blue-200 rounded-lg px-4 py-3">
+                  <span className="text-sm font-medium text-blue-800">已选 {selectedWordIds.size} 个单词</span>
+                  <span className="text-sm text-blue-700">批量设为考频：</span>
+                  {WORD_TIERS.map((t) => (
+                    <button
+                      key={t}
+                      onClick={() => handleBulkSetTier(t)}
+                      disabled={loading}
+                      className="px-3 py-1 bg-white border border-blue-300 text-blue-700 rounded text-sm hover:bg-blue-100 disabled:opacity-50"
+                    >
+                      {TIER_CONFIG[t].label}
+                    </button>
+                  ))}
+                  <button
+                    onClick={() => setSelectedWordIds(new Set())}
+                    className="px-3 py-1 text-gray-500 hover:text-gray-700 text-sm"
+                  >
+                    清空选择
+                  </button>
+                </div>
+              )}
 
               {/* 单词列表 */}
               {selectedWordSemester ? (
@@ -1067,28 +1425,54 @@ export default function AdminPage() {
                     <table className="w-full">
                       <thead>
                         <tr className="border-b bg-gray-50">
+                          <th className="text-left py-3 px-4 font-medium w-10">
+                            <input
+                              type="checkbox"
+                              checked={allFilteredSelected}
+                              onChange={toggleSelectAll}
+                              aria-label="全选当前列表"
+                            />
+                          </th>
                           <th className="text-left py-3 px-4 font-medium">ID</th>
                           <th className="text-left py-3 px-4 font-medium">单词</th>
                           <th className="text-left py-3 px-4 font-medium">音标</th>
                           <th className="text-left py-3 px-4 font-medium">释义</th>
                           <th className="text-left py-3 px-4 font-medium">例句</th>
+                          <th className="text-left py-3 px-4 font-medium">考频 &amp; 扩展</th>
                           <th className="text-left py-3 px-4 font-medium">操作</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {words
-                          .filter(w => 
-                            w.word.toLowerCase().includes(wordSearch.toLowerCase()) ||
-                            w.meaning.toLowerCase().includes(wordSearch.toLowerCase())
-                          )
-                          .map(word => (
+                        {filteredWords.map((word) => (
                           <tr key={word.id} className="border-b hover:bg-gray-50">
+                            <td className="py-3 px-4">
+                              <input
+                                type="checkbox"
+                                checked={selectedWordIds.has(word.id)}
+                                onChange={() => toggleWordSelection(word.id)}
+                                aria-label={`选择 ${word.word}`}
+                              />
+                            </td>
                             <td className="py-3 px-4 text-sm">{word.id}</td>
                             <td className="py-3 px-4 font-medium">{word.word}</td>
                             <td className="py-3 px-4 text-sm text-gray-600">{word.phonetic || '-'}</td>
                             <td className="py-3 px-4 text-sm">{word.meaning}</td>
                             <td className="py-3 px-4 text-sm text-gray-500 max-w-xs truncate">
                               {word.example_en || '-'}
+                            </td>
+                            <td className="py-3 px-4 text-sm">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <TierBadge tier={normalizeTier(word.tier, 'high')} compact />
+                                <span className="text-gray-500 text-xs">
+                                  搭配({countExtended(word, 'collocations')})
+                                </span>
+                                <span className="text-gray-500 text-xs">
+                                  变形({countExtended(word, 'word_forms')})
+                                </span>
+                                <span className="text-gray-500 text-xs">
+                                  题({countExtended(word, 'exercises')})
+                                </span>
+                              </div>
                             </td>
                             <td className="py-3 px-4">
                               <div className="flex gap-2">
@@ -1466,7 +1850,7 @@ export default function AdminPage() {
       {/* ==================== 创建/编辑单词弹窗 ==================== */}
       {(showCreateWord || editingWord) && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-xl p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
             <h3 className="text-lg font-bold mb-4">
               {editingWord ? '编辑单词' : '新增单词'}
             </h3>
@@ -1535,6 +1919,72 @@ export default function AdminPage() {
                   className="w-full p-3 border rounded-lg h-20"
                 />
               </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">考频等级</label>
+                <select
+                  value={wordForm.tier}
+                  onChange={(e) => setWordForm({ ...wordForm, tier: e.target.value as WordTier })}
+                  className="w-full p-3 border rounded-lg"
+                >
+                  {WORD_TIERS.map((t) => (
+                    <option key={t} value={t}>
+                      {TIER_CONFIG[t].label}（{TIER_CONFIG[t].goalLabel}）
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">常用搭配</label>
+                <textarea
+                  value={wordForm.collocationsText}
+                  onChange={(e) => setWordForm({ ...wordForm, collocationsText: e.target.value })}
+                  placeholder={'每行一条：deal with | 处理\ntake part in | 参加'}
+                  className="w-full p-3 border rounded-lg h-20 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">词形变化</label>
+                <textarea
+                  value={wordForm.wordFormsText}
+                  onChange={(e) => setWordForm({ ...wordForm, wordFormsText: e.target.value })}
+                  placeholder={'每行一条：succeeded | 过去式\nsuccess | n. | 成功'}
+                  className="w-full p-3 border rounded-lg h-20 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">用法辨析 / 备注</label>
+                <textarea
+                  value={wordForm.usage_note}
+                  onChange={(e) => setWordForm({ ...wordForm, usage_note: e.target.value })}
+                  placeholder="例如：常与形容词搭配，中考高频短语。"
+                  className="w-full p-3 border rounded-lg h-16"
+                />
+              </div>
+
+              {/* 高级区：练习题 JSON */}
+              <div className="border rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedWordForm((v) => !v)}
+                  className="w-full text-left px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 rounded-lg"
+                >
+                  {showAdvancedWordForm ? '▼' : '▶'} 高级选项（练习题 JSON）
+                </button>
+                {showAdvancedWordForm && (
+                  <div className="px-4 pb-4">
+                    <label className="block text-sm font-medium mb-1">练习题（JSON 数组，可留空）</label>
+                    <textarea
+                      value={wordForm.exercisesJson}
+                      onChange={(e) => setWordForm({ ...wordForm, exercisesJson: e.target.value })}
+                      placeholder={'[\n  {"type":"context","sentence":"He ___ here.","answer":"is"}\n]'}
+                      className="w-full p-3 border rounded-lg h-32 font-mono text-sm"
+                    />
+                    <p className="text-xs text-gray-500 mt-1">
+                      type ∈ context / transform / collocation；sentence 必须包含 ___ 挖空槽；填了才会提交。
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="flex gap-3 mt-6">
@@ -1542,7 +1992,8 @@ export default function AdminPage() {
                 onClick={() => {
                   setShowCreateWord(false);
                   setEditingWord(null);
-                  setWordForm({ word: '', phonetic: '', meaning: '', example_en: '', example_cn: '' });
+                  setWordForm({ ...EMPTY_WORD_FORM });
+                  setShowAdvancedWordForm(false);
                 }}
                 className="flex-1 py-2 border rounded-lg hover:bg-gray-50"
               >

@@ -1,6 +1,12 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { shuffleArray, playWord, calculateNextReview, formatDate, getStudyDayDate, isDueForReview, getStudyDayString, checkSpellingAnswer } from '@/lib/vocab-utils';
 import type { Semester, VocabWord, UserProgress, WordWithProgress, SessionWord } from '@/lib/types';
+import { TIER_CONFIG, TIERS_STORAGE_KEY_PREFIX, DEFAULT_SELECTED_TIERS, WORD_TIERS, normalizeTier, type WordTier, type StudyMode } from '@/lib/vocab-schema';
+import { buildSessionWord, getCurrentStudyMode, generateStepQuestion, advanceSessionWord, selectSessionWords, type StepQuestion } from '@/lib/tier-engine';
+import { TierBadge, TierFilterBar } from '@/components/study/TierBadge';
+import { ContextQuizCard } from '@/components/study/ContextQuizCard';
+import { TransformCard, type StepFeedback } from '@/components/study/TransformCard';
+import { LearnCardExtras } from '@/components/study/LearnCardExtras';
 
 // API helper functions
 async function fetchSemesters() {
@@ -307,18 +313,23 @@ export function VocabAppContent() {
     }
   }, []);
 
-  const [mode, setMode] = useState<'learn' | 'quiz' | 'spell'>('learn');
-  const [options, setOptions] = useState<string[]>([]);
-  const [showAnswer, setShowAnswer] = useState(false);
+  const [mode, setMode] = useState<StudyMode>('learn');
+  // 当前题目的统一载体（learn 模式为 null），取代原先分散的 options/showAnswer/spellResult
+  const [currentQuestion, setCurrentQuestion] = useState<StepQuestion | null>(null);
+  const [stepFeedback, setStepFeedback] = useState<StepFeedback | null>(null);
   const [sessionType, setSessionType] = useState<'normal' | 'extra'>('normal');
   const [dailyLimit, setDailyLimit] = useState(20);
   const [sessionLimit, setSessionLimit] = useState(20);  // 单次复习上限
   const [unsavedCount, setUnsavedCount] = useState(0);
   const unsavedCountRef = useRef(0);  // 添加 ref 追踪最新值
-  const [spellResult, setSpellResult] = useState<{ correct: boolean; needMore?: number; completed?: boolean } | null>(null);
   const [newWordsInSession, setNewWordsInSession] = useState(0);  // 当前会话已分配的新词数量
   const [keyboardHeight, setKeyboardHeight] = useState(0);  // 键盘高度(px)
   const [showPhonetic, setShowPhonetic] = useState(false);  // 默写模式是否显示音标（默认隐藏）
+  // 考频档位筛选（按用户名持久化到 localStorage）
+  const [selectedTiers, setSelectedTiers] = useState<WordTier[]>(DEFAULT_SELECTED_TIERS);
+  const [tiersReady, setTiersReady] = useState(false);
+  // 词表视图的考频切换 tab
+  const [listTierFilter, setListTierFilter] = useState<'all' | WordTier>('all');
 
   // 监听键盘弹出/收起，使用 visualViewport API 精确获取键盘高度
   useEffect(() => {
@@ -366,12 +377,14 @@ export function VocabAppContent() {
     currentWordRef.current = currentWord;
   }, [currentWord]);
   
-  // 只在切换单词时播放发音（监听单词ID而非整个对象）
+  // 只在「学习 / 释义选择」两种题型入场时自动播放发音
+  // （语境选词、词形转换、默写由作答逻辑控制，避免泄题与重复朗读）
   useEffect(() => {
-    if (currentWord?.id && mode !== 'spell') {
-      setTimeout(() => {
+    if (currentWord?.id && (mode === 'learn' || mode === 'quiz')) {
+      const timer = setTimeout(() => {
         playWord(currentWord.word);
       }, 100);
+      return () => clearTimeout(timer);
     }
   }, [currentWord?.id, mode]);
 
@@ -679,6 +692,45 @@ export function VocabAppContent() {
     }
   }, [username, selectedSemesterIds]);
 
+  // 读取当前用户的考频档位选择（缺省三档全选）
+  useEffect(() => {
+    if (!username) {
+      setTiersReady(false);
+      return;
+    }
+    let next: WordTier[] = DEFAULT_SELECTED_TIERS;
+    try {
+      const raw = localStorage.getItem(TIERS_STORAGE_KEY_PREFIX + username);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const valid = parsed.filter((t): t is WordTier => t === 'high' || t === 'mid' || t === 'low');
+          if (valid.length > 0) next = valid;
+        }
+      }
+    } catch (e) {
+      console.error('Failed to load tier selection:', e);
+    }
+    setSelectedTiers(next);
+    setTiersReady(true);
+  }, [username]);
+
+  // 保存考频档位选择（等读取完成后再写，避免用旧值覆盖新用户的设置）
+  useEffect(() => {
+    if (!username || !tiersReady) return;
+    try {
+      localStorage.setItem(TIERS_STORAGE_KEY_PREFIX + username, JSON.stringify(selectedTiers));
+    } catch (e) {
+      console.error('Failed to save tier selection:', e);
+    }
+  }, [username, selectedTiers, tiersReady]);
+
+  // 当前考频范围内的词条（学习范围受 selectedTiers 约束）
+  const scopedWords = useMemo(
+    () => allWords.filter(w => selectedTiers.includes(normalizeTier(w.tier))),
+    [allWords, selectedTiers]
+  );
+
   /**
    * 把匿名期间产生、尚未落入正式账号的数据合并到正式账号：
    * 匿名设备账号（anon:xxx）里已落库的进度需要带上正式用户名重新 upsert。
@@ -814,24 +866,25 @@ export function VocabAppContent() {
     setCurrentView('setup');
   };
 
-  // Get dashboard stats
+  // Get dashboard stats（受当前考频筛选影响）
   const getStats = useCallback(() => {
-    const total = allWords.length;
-    
+    const scoped = scopedWords;
+    const total = scoped.length;
+
     // 已学习：有进度且状态不是'new'的单词
-    const learnedCount = allWords.filter(w => 
+    const learnedCount = scoped.filter(w =>
       w.progress && w.progress.state !== 'new'
     ).length;
-    
+
     // 使用凌晨4点分界的复习判断
-    const reviewCount = allWords.filter(w => 
-      w.progress && 
-      w.progress.state !== 'new' && 
-      w.progress.next_review && 
+    const reviewCount = scoped.filter(w =>
+      w.progress &&
+      w.progress.state !== 'new' &&
+      w.progress.next_review &&
       isDueForReview(w.progress.next_review)
     ).length;
-    
-    const hardCount = allWords.filter(w => 
+
+    const hardCount = scoped.filter(w =>
       w.progress && w.progress.failure_count > 3
     ).length;
 
@@ -839,25 +892,44 @@ export function VocabAppContent() {
     const categoryStats = semesters
       .filter(s => selectedSemesterIds.includes(s.id))
       .map(s => {
-        const categoryWords = allWords.filter(w => w.semester_id === s.id);
+        const categoryWords = scoped.filter(w => w.semester_id === s.id);
         return {
           id: s.id,
           name: s.name,
           total: categoryWords.length,
           learnedCount: categoryWords.filter(w => w.progress && w.progress.state !== 'new').length,
-          reviewCount: categoryWords.filter(w => 
-            w.progress && 
-            w.progress.state !== 'new' && 
-            w.progress.next_review && 
+          reviewCount: categoryWords.filter(w =>
+            w.progress &&
+            w.progress.state !== 'new' &&
+            w.progress.next_review &&
             isDueForReview(w.progress.next_review)
           ).length,
           hardCount: categoryWords.filter(w => w.progress && w.progress.failure_count > 3).length,
         };
       });
-    
-    return { total, learnedCount, reviewCount, hardCount, categoryStats };
-  }, [allWords, semesters, selectedSemesterIds]);
 
+    // 三档考频汇总（始终基于全部词库，不受筛选影响）
+    const tierStats = WORD_TIERS.map(tier => {
+      const tierWords = allWords.filter(w => normalizeTier(w.tier) === tier);
+      return {
+        tier,
+        label: TIER_CONFIG[tier].label,
+        shortLabel: TIER_CONFIG[tier].shortLabel,
+        goalLabel: TIER_CONFIG[tier].goalLabel,
+        total: tierWords.length,
+        learnedCount: tierWords.filter(w => w.progress && w.progress.state !== 'new').length,
+        reviewCount: tierWords.filter(w =>
+          w.progress &&
+          w.progress.state !== 'new' &&
+          w.progress.next_review &&
+          isDueForReview(w.progress.next_review)
+        ).length,
+        hardCount: tierWords.filter(w => w.progress && w.progress.failure_count > 3).length,
+      };
+    });
+
+    return { total, learnedCount, reviewCount, hardCount, categoryStats, tierStats };
+  }, [scopedWords, allWords, semesters, selectedSemesterIds]);
   const stats = getStats();
 
   // Start learning session
@@ -869,76 +941,36 @@ export function VocabAppContent() {
       return;
     }
 
+    if (scopedWords.length === 0) {
+      alert('当前考频范围内没有单词，请调整考频筛选！');
+      return;
+    }
+
     // 从 localStorage 重新加载今日已上报及本地未同步的单词统计记录，进行增量防重
     loadRecordedWordIds();
 
     setSessionType(type);
 
-    let selectedWords: WordWithProgress[] = [];
-    
-    if (type === 'normal') {
-      // 使用凌晨4点分界的复习判断，获取最紧急的复习词（限制数量）
-      const allReviewWords = allWords.filter(w => 
-        w.progress && 
-        w.progress.state !== 'new' && 
-        w.progress.next_review && 
-        isDueForReview(w.progress.next_review)
-      );
-      
-      // 按紧急程度排序（next_review最早的排前面）
-      const sortedReviewWords = allReviewWords.sort((a, b) => {
-        const dateA = new Date(a.progress!.next_review!).getTime();
-        const dateB = new Date(b.progress!.next_review!).getTime();
-        return dateA - dateB;
-      });
-      
-      // 限制复习词数量（最紧急的sessionLimit个）
-      const reviewWords = sortedReviewWords.slice(0, sessionLimit);
-      
-      // 新词只在主页开始时才分配，且不超过剩余额度
-      const remainingSlots = Math.max(0, sessionLimit - reviewWords.length);
-      const newWordsLimit = Math.min(dailyLimit - newWordsInSession, remainingSlots);
-      
-      const newWords = newWordsLimit > 0 
-        ? allWords.filter(w => !w.progress || w.progress.state === 'new')
-            .slice(0, newWordsLimit)
-        : [];
-      
-      // 更新已分配的新词数量
-      setNewWordsInSession(prev => prev + newWords.length);
-      
-      selectedWords = [...reviewWords, ...newWords];
-    } else {
-      // 纯粹复习模式：只复习旧词，不包含新词
-      const allReviewWords = allWords.filter(w => 
-        w.progress && 
-        w.progress.state !== 'new' &&
-        w.progress.next_review &&
-        isDueForReview(w.progress.next_review)
-      );
-      
-      // 按紧急程度排序，取最紧急的
-      const sortedReviewWords = allReviewWords.sort((a, b) => {
-        const dateA = new Date(a.progress!.next_review!).getTime();
-        const dateB = new Date(b.progress!.next_review!).getTime();
-        return dateA - dateB;
-      });
-      
-      selectedWords = sortedReviewWords.slice(0, sessionLimit);
-    }
+    // 按考频筛选 + 高频优先抽取本轮词表（复习词/新词配额与排序由 tier-engine 负责）
+    const { selected, newAllocatedCount } = selectSessionWords(allWords, selectedTiers, {
+      type,
+      sessionLimit,
+      dailyLimit,
+      newWordsAlreadyAllocated: newWordsInSession,
+    });
 
-    if (selectedWords.length === 0) {
+    if (selected.length === 0) {
       alert(type === 'extra' ? '没有更多需要复习的单词了！' : '今日任务已完成！');
       return;
     }
 
-    const session: SessionWord[] = shuffleArray(selectedWords).map(w => ({
-      ...w,
-      tempStep: 0,
-      inPenalty: false,
-      penaltyProgress: 0,
-      isNewThisSession: !w.progress || w.progress.state === 'new',
-    }));
+    // 新词只在「开始学习」时分配
+    if (newAllocatedCount > 0) {
+      setNewWordsInSession(prev => prev + newAllocatedCount);
+    }
+
+    // SessionWord 的构造统一交给 tier-engine（studySteps / penaltyMode / penaltyTarget）
+    const session: SessionWord[] = shuffleArray(selected).map(w => buildSessionWord(w, allWords));
 
     const initialQueue = session.slice(0, 30);
     setSessionWords(session);
@@ -948,18 +980,13 @@ export function VocabAppContent() {
     setCurrentView('study');
     nextCard(session, initialQueue);
   };
+  // Next card logic - 题型与题目由 tier-engine 决定
+  // tempStep: 0=未开始, 1=进行中, 1.5=已过首题, 2=完成
+  const nextCard = (currentSessionWords: SessionWord[], currentQueue: SessionWord[]) => {
+    setStepFeedback(null);
 
-  // Next card logic - 完全沿用HTML逻辑
-  // tempStep: 0=初始, 1=已学习, 1.5=已通过选择题, 2=完成
-  const nextCard = (currentSessionWords: SessionWord[], currentQueue: SessionWord[], waiting: boolean = false) => {
-    // 如果正在等待状态，不重置
-    if (!waiting) {
-      setShowAnswer(false);
-      setSpellResult(null);
-    }
-    
     const pending = currentQueue.filter(w => w.tempStep < 2);
-    
+
     if (pending.length === 0) {
       const remaining = currentSessionWords.filter(w => w.tempStep < 2);
       if (remaining.length === 0) {
@@ -976,248 +1003,118 @@ export function VocabAppContent() {
     // 避免连续出现同一个单词
     const currentWordId = currentWordRef.current?.id;
     const candidates = pending.filter(w => w.id !== currentWordId);
-    const next = candidates.length > 0 
+    const next = candidates.length > 0
       ? candidates[Math.floor(Math.random() * candidates.length)]
       : pending[0];
 
     setCurrentWord(next);
     currentWordRef.current = next;
-    setShowAnswer(false);
-    setSpellResult(null);
-    
-    // 模式判断逻辑（完全沿用HTML）
-    // HTML: if (w.state === 'new' && w.tempStep === 0) this.modeLearn();
-    //       else if ((w.state === 'new' && w.tempStep === 1) || (w.state !== 'new' && w.tempStep === 0)) this.modeQuiz();
-    //       else this.modeSpell();
-    // 注意：HTML中的 state 是持久状态（'new'/'learning'/'review'），React中对应 progress?.state
-    const wordState = next.progress?.state;  // undefined = 从未学习过，相当于 'new'
-    const isNewWord = !wordState || wordState === 'new';  // 相当于 HTML 中的 state === 'new'
-    
-    let newMode: 'learn' | 'quiz' | 'spell';
-    if (isNewWord && next.tempStep === 0) {
-      // 新单词第一次：学习模式
-      newMode = 'learn';
-    } else if ((isNewWord && next.tempStep === 1) || (!isNewWord && next.tempStep === 0)) {
-      // 新单词第二次 或 已学单词第一次：选择题模式
-      newMode = 'quiz';
-    } else {
-      // 其他情况：默写模式
-      newMode = 'spell';
-    }
-    
+
+    // 题型（learn/quiz/context_quiz/transform/spell，含惩罚模式题型）与题目
+    const newMode = getCurrentStudyMode(next);
     setMode(newMode);
-
-    // 生成选择题选项
-    if (newMode === 'quiz') {
-      generateOptions(next);
-    }
+    setCurrentQuestion(generateStepQuestion(next, newMode, allWords));
   };
+  // 统一作答处理：推进状态机 → 同步会话容器 → 播放发音 → 写库
+  const handleStepAnswer = async (
+    isCorrect: boolean,
+    meta: { correctAnswerText: string; selectedOption?: string; explanation?: string }
+  ) => {
+    const word = currentWordRef.current;
+    if (!word) return;
 
-  const generateOptions = (word: SessionWord) => {
-    const correct = word.meaning;
-    const others = allWords
-      .filter(w => w.id !== word.id)
-      .map(w => w.meaning);
-    
-    const shuffled = shuffleArray(others).slice(0, 3);
-    setOptions(shuffleArray([correct, ...shuffled]));
-  };
+    const res = advanceSessionWord(word, mode, isCorrect);
+    const updated = res.updatedWord;
 
-  // 学习模式下一步 - 完全沿用HTML逻辑
-  const handleLearnNext = () => {
-    if (!currentWord) return;
-    
-    // HTML: this.currentCard.tempStep = 1; this.nextCard();
-    const currentSessionWords = sessionWordsRef.current;
-    const currentQueue = queueRef.current;
-    
-    const updatedSessionWords = currentSessionWords.map(w => 
-      w.id === currentWord.id ? { ...w, tempStep: 1 } : w
-    );
+    // 同步 sessionWords / queue / currentWord 三处状态
+    const applyUpdated = (list: SessionWord[]) =>
+      list.map(w => (w.id === updated.id ? updated : w));
+
+    const updatedSessionWords = applyUpdated(sessionWordsRef.current);
     setSessionWords(updatedSessionWords);
     sessionWordsRef.current = updatedSessionWords;
-    
-    // 更新 queue 中的 tempStep
-    const updatedQueue = currentQueue.map(w =>
-      w.id === currentWord.id ? { ...w, tempStep: 1 } : w
-    );
+
+    const updatedQueue = applyUpdated(queueRef.current);
     setQueue(updatedQueue);
     queueRef.current = updatedQueue;
-    
-    nextCard(updatedSessionWords, updatedQueue);
+
+    setCurrentWord(updated);
+    currentWordRef.current = updated;
+
+    // 语境 / 词形 / 默写作答后立即重播发音，强化音形对应
+    if (mode === 'context_quiz' || mode === 'transform' || mode === 'spell') {
+      playWord(word.word);
+    }
+
+    setStepFeedback({
+      correct: isCorrect,
+      completed: res.completed,
+      needMore: res.needMore,
+      stayOnSameWord: res.stayOnSameWord,
+      correctAnswerText: meta.correctAnswerText,
+      selectedOption: meta.selectedOption,
+      explanation: meta.explanation,
+    });
+
+    // 仅在本轮题型全部完成（或惩罚达标）时写入服务端进度
+    if (res.shouldUpdateProgress) {
+      await updateWordState(updated, true, res.justFinishedPenalty);
+    }
   };
 
-  // 选择题答案处理 - 完全沿用HTML逻辑
+  // 释义选择题（中文选项）
   const handleQuizAnswer = async (answer: string) => {
-    if (!currentWord || showAnswer) return;
-    
-    const isCorrect = answer === currentWord.meaning;
-    setShowAnswer(true);
-
-    if (isCorrect) {
-      // HTML: this.currentCard.tempStep = 1.5; 
-      // 答对时不需要再播放发音，用户已经听过了
-      
-      const currentSessionWords = sessionWordsRef.current;
-      const currentQueue = queueRef.current;
-      
-      const updated = currentSessionWords.map(w => 
-        w.id === currentWord.id ? { ...w, tempStep: 1.5 } : w
-      );
-      setSessionWords(updated);
-      sessionWordsRef.current = updated;
-      
-      const updatedQueue = currentQueue.map(w =>
-        w.id === currentWord.id ? { ...w, tempStep: 1.5 } : w
-      );
-      setQueue(updatedQueue);
-      queueRef.current = updatedQueue;
-      
-      setCurrentWord({ ...currentWord, tempStep: 1.5 });
-      // HTML: waiting = true，等待点击"下一题"
-    } else {
-      // HTML: this.currentCard.inPenalty = true; this.currentCard.penaltyProgress = 0;
-      //       this.currentCard.tempStep = 0; this.updateState(false);
-      const currentSessionWords = sessionWordsRef.current;
-      const currentQueue = queueRef.current;
-      
-      const updated = currentSessionWords.map(w => 
-        w.id === currentWord.id ? { 
-          ...w, 
-          tempStep: 0, 
-          inPenalty: true, 
-          penaltyProgress: 0 
-        } : w
-      );
-      setSessionWords(updated);
-      sessionWordsRef.current = updated;
-      
-      const updatedQueue = currentQueue.map(w =>
-        w.id === currentWord.id ? { ...w, tempStep: 0, inPenalty: true, penaltyProgress: 0 } : w
-      );
-      setQueue(updatedQueue);
-      queueRef.current = updatedQueue;
-      
-      setCurrentWord({ ...currentWord, tempStep: 0, inPenalty: true, penaltyProgress: 0 });
-    }
+    if (!currentWord || stepFeedback) return;
+    const q = currentQuestion;
+    const correctAnswer = q && q.mode === 'quiz' ? q.correctAnswer : currentWord.meaning;
+    const isCorrect = answer === correctAnswer;
+    await handleStepAnswer(isCorrect, { correctAnswerText: correctAnswer, selectedOption: answer });
   };
 
-  // 默写检查 - 完全沿用HTML的checkSpelling逻辑
-  // 返回更新后的 sessionWords 供 handleNext 使用
-  const handleSpellSubmit = async (input: string): Promise<{ 
-    correct: boolean; 
-    needMore?: number; 
-    completed?: boolean;
-    updatedSessionWords?: SessionWord[];
-  }> => {
-    if (!currentWord || spellResult?.correct) return { correct: false };
-    
-    const currentSessionWords = sessionWordsRef.current;
-    const currentQueue = queueRef.current;
-    // 使用智能答案比对：支持多空格/多点的分隔符、括号可选、专有名词大小写检查
-    const isCorrect = checkSpellingAnswer(input, currentWord.word);
-    
-    if (isCorrect) {
-      // 播放发音
-      playWord(currentWord.word);
-      
-      if (currentWord.inPenalty) {
-        // 惩罚模式：需要连续3次正确
-        const newPenaltyProgress = currentWord.penaltyProgress + 1;
-        if (newPenaltyProgress >= 3) {
-          // HTML: this.currentCard.tempStep = 2; this.currentCard.inPenalty = false;
-          //       this.currentCard.penaltyProgress = 0; this.recordProgress('review');
-          const updated = currentSessionWords.map(w => 
-            w.id === currentWord.id ? { 
-              ...w, 
-              tempStep: 2, 
-              inPenalty: false, 
-              penaltyProgress: 0 
-            } : w
-          );
-          setSessionWords(updated);
-          sessionWordsRef.current = updated;
-          
-          const updatedQueue = currentQueue.map(w =>
-            w.id === currentWord.id ? { ...w, tempStep: 2, inPenalty: false, penaltyProgress: 0 } : w
-          );
-          setQueue(updatedQueue);
-          queueRef.current = updatedQueue;
-          
-          setCurrentWord({ ...currentWord, tempStep: 2, inPenalty: false, penaltyProgress: 0 });
-          setSpellResult({ correct: true, completed: true });
-          // 刚完成惩罚模式：interval=1（明天正常复习），EF不变
-          await updateWordState(currentWord, true, true);
-          return { correct: true, completed: true, updatedSessionWords: updated };
-        } else {
-          // HTML: document.getElementById('next-btn').textContent = `正确！还需 ${3 - this.currentCard.penaltyProgress} 次巩固 →`;
-          //       this.unsavedChanges++;
-          const updated = currentSessionWords.map(w => 
-            w.id === currentWord.id ? { ...w, penaltyProgress: newPenaltyProgress } : w
-          );
-          setSessionWords(updated);
-          sessionWordsRef.current = updated;
-          
-          const updatedQueue = currentQueue.map(w =>
-            w.id === currentWord.id ? { ...w, penaltyProgress: newPenaltyProgress } : w
-          );
-          setQueue(updatedQueue);
-          queueRef.current = updatedQueue;
-          
-          setCurrentWord({ ...currentWord, penaltyProgress: newPenaltyProgress });
-          setSpellResult({ correct: true, needMore: 3 - newPenaltyProgress });
-          // 不更新进度，继续下一个单词
-          return { correct: true, needMore: 3 - newPenaltyProgress, updatedSessionWords: updated };
-        }
-      } else {
-        // 正常模式：默写正确，完成！
-        // HTML: this.currentCard.tempStep = 2; this.recordProgress(type); this.updateState(true);
-        const updated = currentSessionWords.map(w => 
-          w.id === currentWord.id ? { ...w, tempStep: 2 } : w
-        );
-        setSessionWords(updated);
-        sessionWordsRef.current = updated;
-        
-        const updatedQueue = currentQueue.map(w =>
-          w.id === currentWord.id ? { ...w, tempStep: 2 } : w
-        );
-        setQueue(updatedQueue);
-        queueRef.current = updatedQueue;
-        
-        setCurrentWord({ ...currentWord, tempStep: 2 });
-        setSpellResult({ correct: true, completed: true });
-        await updateWordState(currentWord, true);
-        return { correct: true, completed: true, updatedSessionWords: updated };
-      }
-    } else {
-      // 默写错误：进入惩罚模式，同时播放发音加深记忆
-      playWord(currentWord.word);
-      
-      // HTML: this.currentCard.inPenalty = true; this.currentCard.penaltyProgress = 0;
-      //       this.currentCard.tempStep = 0; this.updateState(false);
-      const updated = currentSessionWords.map(w => 
-        w.id === currentWord.id ? { 
-          ...w, 
-          tempStep: 0, 
-          inPenalty: true, 
-          penaltyProgress: 0 
-        } : w
-      );
-      setSessionWords(updated);
-      sessionWordsRef.current = updated;
-      
-      const updatedQueue = currentQueue.map(w =>
-        w.id === currentWord.id ? { ...w, tempStep: 0, inPenalty: true, penaltyProgress: 0 } : w
-      );
-      setQueue(updatedQueue);
-      queueRef.current = updatedQueue;
-      
-      setCurrentWord({ ...currentWord, tempStep: 0, inPenalty: true, penaltyProgress: 0 });
-      setSpellResult({ correct: false });
-      return { correct: false, updatedSessionWords: updated };
-    }
+  // 语境选词填空（英文选项）
+  const handleContextAnswer = async (option: string) => {
+    if (!currentWord || stepFeedback) return;
+    const q = currentQuestion;
+    if (!q || q.mode !== 'context_quiz') return;
+    const isCorrect = option === q.correctAnswer;
+    await handleStepAnswer(isCorrect, {
+      correctAnswerText: q.correctAnswer,
+      selectedOption: option,
+      explanation: q.explanation,
+    });
   };
 
+  // 默写
+  const handleSpellSubmit = async (input: string) => {
+    if (!currentWord || stepFeedback) return;
+    const q = currentQuestion;
+    const answer = q && q.mode === 'spell' ? q.answer : currentWord.word;
+    const isCorrect = checkSpellingAnswer(input, answer);
+    await handleStepAnswer(isCorrect, { correctAnswerText: answer });
+  };
+
+  // 词形转换 / 搭配填空
+  const handleTransformSubmit = async (input: string) => {
+    if (!currentWord || stepFeedback) return;
+    const q = currentQuestion;
+    if (!q || q.mode !== 'transform') return;
+    const isCorrect = checkSpellingAnswer(input, q.answer);
+    await handleStepAnswer(isCorrect, { correctAnswerText: q.answer, explanation: q.explanation });
+  };
+
+  // 底部「提交」按钮统一入口（默写 / 词形转换共用）
+  const handleInputSubmit = async () => {
+    const el =
+      (document.getElementById('transform-input') as HTMLInputElement | null) ??
+      (document.getElementById('spell-input') as HTMLInputElement | null);
+    const value = el?.value ?? '';
+    if (!value.trim()) return;
+    if (currentQuestion && currentQuestion.mode === 'transform') {
+      await handleTransformSubmit(value);
+    } else {
+      await handleSpellSubmit(value);
+    }
+  };
   const updateWordState = async (word: SessionWord, success: boolean, justFinishedPenalty: boolean = false) => {
     const currentEf = word.progress?.ef ?? 25;
     const currentInterval = word.progress?.interval ?? 0;
@@ -1269,7 +1166,8 @@ export function VocabAppContent() {
       currentInterval, 
       isNewWord,
       currentFailureCount,
-      justFinishedPenalty
+      justFinishedPenalty,
+      normalizeTier(word.tier)
     );
     
     // HTML: w.state = success ? 'review' : 'learning'
@@ -1432,37 +1330,58 @@ export function VocabAppContent() {
     }
   };
 
-  // handleNext - 完全沿用HTML逻辑
-  const handleNext = () => {
+  // handleNext - 统一「下一题 / 继续」入口
+  const handleNext = async () => {
     // 使用 ref 获取最新值
     const currentSessionWords = sessionWordsRef.current;
     const currentQueue = queueRef.current;
-    
-    // HTML: if (this.currentMode === 'learn') { this.currentCard.tempStep = 1; this.nextCard(); }
-    if (mode === 'learn') {
-      handleLearnNext();
-    }
-    // HTML: else if (this.currentMode === 'spell') { this.waiting ? this.nextCard() : this.checkSpelling(); }
-    else if (mode === 'spell') {
-      // waiting 表示已完成默写结果的处理（正确或错误都算waiting）
-      if (spellResult) {
-        // 惩罚模式中答对但还没完成，继续输入同一个单词
-        if (spellResult.correct && spellResult.needMore) {
-          setSpellResult(null);  // 重置状态，让用户继续输入
-          return;
-        }
-        // 已完成（正确或错误），进入下一题
-        nextCard(currentSessionWords, currentQueue);
-      }
-      // 否则不处理，由 onKeyDown 触发 checkSpelling
-    }
-    // HTML: else if (this.waiting) { this.nextCard(); }
-    else if (mode === 'quiz' && showAnswer) {
-      // 选择题已作答，进入下一题
-      nextCard(currentSessionWords, currentQueue);
-    }
-  };
 
+    // 学习模式：推进到该词的下一个题型
+    if (mode === 'learn') {
+      const word = currentWordRef.current;
+      if (!word) return;
+
+      const res = advanceSessionWord(word, 'learn', true);
+      const updated = res.updatedWord;
+
+      const applyUpdated = (list: SessionWord[]) =>
+        list.map(w => (w.id === updated.id ? updated : w));
+
+      const updatedSessionWords = applyUpdated(currentSessionWords);
+      setSessionWords(updatedSessionWords);
+      sessionWordsRef.current = updatedSessionWords;
+
+      const updatedQueue = applyUpdated(currentQueue);
+      setQueue(updatedQueue);
+      queueRef.current = updatedQueue;
+
+      setCurrentWord(updated);
+      currentWordRef.current = updated;
+
+      if (res.shouldUpdateProgress) {
+        await updateWordState(updated, true, res.justFinishedPenalty);
+      }
+
+      nextCard(updatedSessionWords, updatedQueue);
+      return;
+    }
+
+    if (!stepFeedback) return;
+
+    // 惩罚模式连续答对但尚未达标：留在当前词继续作答
+    if (stepFeedback.stayOnSameWord) {
+      setStepFeedback(null);
+      const word = currentWordRef.current;
+      if (word) {
+        const nextMode = getCurrentStudyMode(word);
+        setMode(nextMode);
+        setCurrentQuestion(generateStepQuestion(word, nextMode, allWords));
+      }
+      return;
+    }
+
+    nextCard(currentSessionWords, currentQueue);
+  };
   const toggleSemester = (id: number) => {
     setSelectedSemesterIds(prev => 
       prev.includes(id) 
@@ -1667,6 +1586,17 @@ export function VocabAppContent() {
             </div>
           </div>
 
+          {/* 考频范围筛选：决定本轮学习覆盖哪些档位 */}
+          <TierFilterBar
+            words={allWords}
+            selectedTiers={selectedTiers}
+            onToggle={(tier) => {
+              setSelectedTiers(prev =>
+                prev.includes(tier) ? prev.filter(t => t !== tier) : [...prev, tier]
+              );
+            }}
+            onSelectAll={() => setSelectedTiers(DEFAULT_SELECTED_TIERS)}
+          />
           {/* Settings - 紧凑两行 */}
           <div className="grid grid-cols-2 gap-2">
             {/* Daily limit */}
@@ -1754,21 +1684,35 @@ export function VocabAppContent() {
 
   // Study view - 使用fixed定位精确控制布局
   if (currentView === 'study' && currentWord) {
-    const isSpellMode = mode === 'spell';
-    
+    const isInputMode = mode === 'spell' || mode === 'transform';
+    const tierCfg = TIER_CONFIG[normalizeTier(currentWord.tier)];
+
     // 根据答题结果决定动画类
-    const resultAnimation = spellResult?.correct ? 'success-bounce' : (spellResult && !spellResult.correct ? 'error-shake' : '');
-    
+    const resultAnimation = stepFeedback
+      ? (stepFeedback.correct ? 'success-bounce' : 'error-shake')
+      : '';
+
     // 内容区域的bottom值：按钮高度(56px) + 键盘高度
     const contentBottom = keyboardHeight > 0 ? `${keyboardHeight + 56}px` : '56px';
-    
+
+    // 当前题目（learn 模式为 null；context_quiz/transform 缺素材时会降级为其它题型）
+    const question = currentQuestion;
+    const questionType = question?.mode ?? null;
+    // 题型收窄（discriminated union），便于各卡片拿到具体题目类型
+    const quizQuestion = question && question.mode === 'quiz' ? question : null;
+    const contextQuestion = question && question.mode === 'context_quiz' ? question : null;
+    const transformQuestion = question && question.mode === 'transform' ? question : null;
+    // 释义选择需要露出单词；语境选词/词形转换不能露出单词，否则直接泄题
+    const showWordHead = mode === 'learn' || questionType === 'quiz';
+    const showMeaningHead = questionType === 'spell';
+
     return (
       <div 
         className="fixed inset-0 overflow-hidden" 
         style={{ background: 'linear-gradient(to bottom, #EEF2FF, #fff)' }}
       >
         {/* Header - 固定顶部 */}
-        <div className="absolute top-0 left-0 right-0 bg-white/90 backdrop-blur-sm px-4 py-2 flex items-center justify-between shadow-sm z-40 border-b border-indigo-100 h-12">
+        <div className="absolute top-0 left-0 right-0 bg-white/90 backdrop-blur-sm px-4 py-2 flex items-center justify-between gap-2 shadow-sm z-40 border-b border-indigo-100 h-12">
           <button
             onClick={() => {
               if (confirm('确定退出学习？进度会自动保存。')) {
@@ -1779,9 +1723,15 @@ export function VocabAppContent() {
           >
             ✕ 退出
           </button>
-          <span className="text-xs text-indigo-500 font-medium">
-            {sessionWords.filter(w => w.tempStep === 2).length}/{sessionWords.length}
-          </span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-xs text-indigo-500 font-medium whitespace-nowrap">
+              {sessionWords.filter(w => w.tempStep === 2).length}/{sessionWords.length}
+            </span>
+            <TierBadge tier={currentWord.tier} compact />
+            <span className="text-[11px] text-indigo-400 truncate max-w-[76px] sm:max-w-none">
+              {tierCfg.goalLabel}
+            </span>
+          </div>
           <span className={`text-xs ${unsavedCount > 0 ? 'text-amber-500' : 'text-green-500'}`}>
             {unsavedCount > 0 ? `+${unsavedCount}` : '✓'}
           </span>
@@ -1798,15 +1748,31 @@ export function VocabAppContent() {
           {/* Penalty badge */}
           {currentWord.inPenalty && (
             <div className="bg-amber-50 text-amber-600 text-center py-1 text-xs font-medium">
-              🔥 强化中 ({currentWord.penaltyProgress}/3)
+              🔥 强化中 ({currentWord.penaltyProgress}/{currentWord.penaltyTarget})
             </div>
           )}
 
           {/* Main content */}
           <div className="p-3">
             <div className={`bg-white rounded-2xl shadow-sm border border-indigo-100 p-4 sm:p-6 flex flex-col items-center ${resultAnimation}`}>
-              {/* Word display */}
-              {isSpellMode ? (
+              {/* 单词抬头（学习 / 释义选择） */}
+              {showWordHead && (
+                <>
+                  <div className="text-4xl font-bold text-indigo-900 mb-2">{currentWord.word}</div>
+                  {currentWord.phonetic && (
+                    <button
+                      onClick={() => playWord(currentWord.word)}
+                      className="flex items-center gap-1 bg-indigo-50 px-4 py-2 rounded-full text-indigo-600 hover:bg-indigo-100 cursor-pointer transition-colors"
+                    >
+                      <span>{currentWord.phonetic}</span>
+                      <span>🔊</span>
+                    </button>
+                  )}
+                </>
+              )}
+
+              {/* 释义抬头（默写模式） */}
+              {showMeaningHead && (
                 <div className="text-center">
                   <div className="text-xl text-indigo-800 mb-2 font-medium">{currentWord.meaning}</div>
                   {/* 音标显示开关 - 默认隐藏 */}
@@ -1831,22 +1797,9 @@ export function VocabAppContent() {
                     </button>
                   )}
                 </div>
-              ) : (
-                <>
-                  <div className="text-4xl font-bold text-indigo-900 mb-2">{currentWord.word}</div>
-                  {currentWord.phonetic && (
-                    <button
-                      onClick={() => playWord(currentWord.word)}
-                      className="flex items-center gap-1 bg-indigo-50 px-4 py-2 rounded-full text-indigo-600 hover:bg-indigo-100 cursor-pointer transition-colors"
-                    >
-                      <span>{currentWord.phonetic}</span>
-                      <span>🔊</span>
-                    </button>
-                  )}
-                </>
               )}
 
-              {/* Meaning (learn mode) */}
+              {/* 学习模式：释义 + 例句 + 搭配/词形/辨析 */}
               {mode === 'learn' && (
                 <div className="mt-6 text-center">
                   <div className="text-xl text-indigo-800">{currentWord.meaning}</div>
@@ -1856,105 +1809,151 @@ export function VocabAppContent() {
                       {currentWord.example_cn && (
                         <div className="text-indigo-500 text-sm mt-1">{currentWord.example_cn}</div>
                       )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Spell input - 默写模式输入区 */}
-            {isSpellMode && (
-              <div className="w-full mt-4 space-y-3">
-                {/* 惩罚模式答对但未完成：显示正确单词，提示点击继续 */}
-                {spellResult && spellResult.correct && spellResult.needMore ? (
-                  <>
-                    <div className="w-full text-center text-2xl p-4 border-2 border-green-500 bg-green-50 rounded-xl text-green-700 font-semibold">
-                      {currentWord.word}
                     </div>
-                    <div className="text-center text-green-600 font-medium success-bounce">
-                      ✓ 正确！还需 {spellResult.needMore} 次巩固
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <input
-                      id="spell-input"
-                      key={`${currentWord?.id}-${currentWord?.penaltyProgress || 0}`}
-                      type="text"
-                      inputMode="text"
-                      autoComplete="off"
-                      autoCorrect="off"
-                      spellCheck="false"
-                      placeholder="输入单词"
-                      className={`w-full text-center text-2xl p-4 border-2 rounded-xl focus:border-indigo-500 outline-none transition-all ${
-                        spellResult && !spellResult.correct ? 'border-red-500 bg-red-50' : ''
-                      }`}
-                      autoFocus
-                      disabled={spellResult?.correct !== undefined}
-                      onFocus={() => {
-                        setTimeout(() => {
-                          const input = document.getElementById('spell-input');
-                          input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                        }, 100);
-                      }}
-                      onKeyDown={async (e) => {
-                        if (e.key === 'Enter' && !spellResult) {
-                          const input = e.target as HTMLInputElement;
-                          await handleSpellSubmit(input.value);
-                        }
-                      }}
-                    />
-                    
-                    {/* 默写结果反馈 */}
-                    {spellResult && !spellResult.correct && (
-                      <div className="text-center">
-                        <div className="text-red-500 font-medium text-lg error-shake">
-                          ✗ 正确答案: {currentWord.word}
-                        </div>
-                      </div>
-                    )}
-                    {spellResult && spellResult.correct && spellResult.completed && (
-                      <div className="text-center text-green-600 font-medium text-lg success-bounce">
-                        ✓ 太棒了！已掌握
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-
-            {/* Quiz options */}
-            {mode === 'quiz' && !showAnswer && (
-              <div className="w-full mt-6 space-y-3">
-                {options.map((opt, idx) => (
-                  <button
-                    key={idx}
-                    onClick={() => handleQuizAnswer(opt)}
-                    className="w-full p-4 text-left bg-indigo-50 rounded-xl hover:bg-indigo-100 transition-all border-2 border-transparent hover:border-indigo-300 cursor-pointer text-indigo-900"
-                  >
-                    {opt}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {/* Quiz result */}
-            {mode === 'quiz' && showAnswer && (
-              <div className="mt-6 text-center">
-                <div className={`text-xl font-medium mb-4 ${
-                  currentWord.tempStep >= 1.5 ? 'text-green-600 success-bounce' : 'text-red-500 error-shake'
-                }`}>
-                  {currentWord.tempStep >= 1.5 ? '✓ 正确！' : `✗ 正确答案: ${currentWord.meaning}`}
+                  )}
+                  <LearnCardExtras word={currentWord} />
                 </div>
-                {currentWord.example_en && (
-                  <div className="p-4 bg-indigo-50 rounded-xl text-left w-full border border-indigo-100">
-                    <div className="text-indigo-900">{currentWord.example_en}</div>
-                    {currentWord.example_cn && (
-                      <div className="text-indigo-500 text-sm mt-1">{currentWord.example_cn}</div>
-                    )}
+              )}
+
+              {/* 释义选择题 */}
+              {quizQuestion && (
+                <>
+                  <div className="w-full mt-6 space-y-3">
+                    {quizQuestion.options.map((opt, idx) => {
+                      const answered = !!stepFeedback;
+                      const optCorrect = opt === quizQuestion.correctAnswer;
+                      const optSelected = stepFeedback?.selectedOption === opt;
+
+                      let cls = 'w-full p-4 text-left rounded-xl transition-all border-2 ';
+                      if (!answered) {
+                        cls += 'bg-indigo-50 border-transparent hover:bg-indigo-100 hover:border-indigo-300 text-indigo-900 cursor-pointer';
+                      } else if (optCorrect) {
+                        cls += 'border-green-500 bg-green-50 text-green-800';
+                      } else if (optSelected) {
+                        cls += 'border-red-500 bg-red-50 text-red-700';
+                      } else {
+                        cls += 'border-transparent bg-indigo-50/50 text-indigo-400';
+                      }
+
+                      return (
+                        <button
+                          key={idx}
+                          onClick={() => handleQuizAnswer(opt)}
+                          disabled={answered}
+                          className={`${cls} ${answered ? 'cursor-default' : ''}`}
+                        >
+                          {opt}
+                          {answered && optCorrect && <span className="ml-2 text-green-600 text-xs">✓ 正确</span>}
+                          {answered && optSelected && !optCorrect && <span className="ml-2 text-red-500 text-xs">✗ 你的选择</span>}
+                        </button>
+                      );
+                    })}
                   </div>
-                )}
-              </div>
-            )}
+
+                  {stepFeedback && (
+                    <div className="mt-6 w-full">
+                      <div
+                        className={`text-xl font-medium mb-4 text-center ${
+                          stepFeedback.correct ? 'text-green-600 success-bounce' : 'text-red-500 error-shake'
+                        }`}
+                      >
+                        {stepFeedback.correct ? '✓ 正确！' : `✗ 正确答案: ${stepFeedback.correctAnswerText}`}
+                      </div>
+                      {currentWord.example_en && (
+                        <div className="p-4 bg-indigo-50 rounded-xl text-left w-full border border-indigo-100">
+                          <div className="text-indigo-900">{currentWord.example_en}</div>
+                          {currentWord.example_cn && (
+                            <div className="text-indigo-500 text-sm mt-1">{currentWord.example_cn}</div>
+                          )}
+                        </div>
+                      )}
+                      <LearnCardExtras word={currentWord} compact />
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* 语境选词填空 */}
+              {contextQuestion && (
+                <ContextQuizCard
+                  question={contextQuestion}
+                  selectedOption={stepFeedback?.selectedOption ?? null}
+                  onSelect={handleContextAnswer}
+                  word={currentWord}
+                />
+              )}
+
+              {/* 词形转换 / 高频搭配运用 */}
+              {transformQuestion && (
+                <TransformCard
+                  question={transformQuestion}
+                  feedback={stepFeedback}
+                  onSubmit={handleTransformSubmit}
+                  inputKey={`${currentWord.id}-${currentWord.stepIndex}-${currentWord.penaltyProgress}`}
+                  word={currentWord}
+                />
+              )}
+
+              {/* 默写输入区 */}
+              {questionType === 'spell' && (
+                <div className="w-full mt-4 space-y-3">
+                  {/* 惩罚模式答对但未完成：显示正确单词，提示点击继续 */}
+                  {stepFeedback && stepFeedback.correct && stepFeedback.needMore ? (
+                    <>
+                      <div className="w-full text-center text-2xl p-4 border-2 border-green-500 bg-green-50 rounded-xl text-green-700 font-semibold">
+                        {currentWord.word}
+                      </div>
+                      <div className="text-center text-green-600 font-medium success-bounce">
+                        ✓ 正确！还需 {stepFeedback.needMore} 次巩固
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <input
+                        id="spell-input"
+                        key={`${currentWord?.id}-${currentWord?.penaltyProgress || 0}`}
+                        type="text"
+                        inputMode="text"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        spellCheck="false"
+                        placeholder="输入单词"
+                        className={`w-full text-center text-2xl p-4 border-2 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
+                          stepFeedback && !stepFeedback.correct
+                            ? 'border-red-500 bg-red-50'
+                            : 'border-indigo-200'
+                        }`}
+                        autoFocus
+                        disabled={!!stepFeedback}
+                        onFocus={() => {
+                          setTimeout(() => {
+                            const input = document.getElementById('spell-input');
+                            input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                          }, 100);
+                        }}
+                        onKeyDown={async (e) => {
+                          if (e.key === 'Enter' && !stepFeedback) {
+                            await handleSpellSubmit((e.target as HTMLInputElement).value);
+                          }
+                        }}
+                      />
+
+                      {stepFeedback && !stepFeedback.correct && (
+                        <div className="text-center">
+                          <div className="text-red-500 font-medium text-lg error-shake">
+                            ✗ 正确答案: {stepFeedback.correctAnswerText}
+                          </div>
+                        </div>
+                      )}
+                      {stepFeedback && stepFeedback.correct && stepFeedback.completed && (
+                        <div className="text-center text-green-600 font-medium text-lg success-bounce">
+                          ✓ 太棒了！已掌握
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1968,52 +1967,42 @@ export function VocabAppContent() {
         >
           {mode === 'learn' && (
             <button
-              onClick={handleLearnNext}
+              onClick={handleNext}
               className="w-full py-3 bg-indigo-600 text-white rounded-xl font-semibold cursor-pointer hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-sm"
             >
               记住了，去测试 →
             </button>
           )}
-          {mode === 'quiz' && showAnswer && (
+          {isInputMode && !stepFeedback && (
             <button
-              onClick={handleNext}
-              className="w-full py-3 bg-indigo-600 text-white rounded-xl font-semibold cursor-pointer hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-sm"
-            >
-              下一题 →
-            </button>
-          )}
-          {isSpellMode && !spellResult && (
-            <button
-              onClick={() => {
-                const input = document.getElementById('spell-input') as HTMLInputElement;
-                if (input) {
-                  handleSpellSubmit(input.value);
-                }
-              }}
+              onClick={handleInputSubmit}
               className="w-full py-3 bg-indigo-600 text-white rounded-xl font-semibold cursor-pointer hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-sm"
             >
               提交
             </button>
           )}
-          {isSpellMode && spellResult && (
+          {stepFeedback && mode !== 'learn' && (
             <button
               onClick={handleNext}
               className={`w-full py-3 rounded-xl font-semibold cursor-pointer active:scale-[0.98] transition-all shadow-sm ${
-                spellResult.correct 
-                  ? 'bg-green-500 text-white hover:bg-green-600' 
+                stepFeedback.correct
+                  ? 'bg-green-500 text-white hover:bg-green-600'
                   : 'bg-indigo-600 text-white hover:bg-indigo-700'
               }`}
             >
-              {spellResult.completed ? '太棒了！已掌握' : 
-               spellResult.needMore ? `正确！还需 ${spellResult.needMore} 次巩固 →` : 
-               '下一题 →'}
+              {stepFeedback.completed
+                ? '太棒了！已掌握'
+                : stepFeedback.needMore
+                  ? `正确！还需 ${stepFeedback.needMore} 次巩固 →`
+                  : stepFeedback.stayOnSameWord
+                    ? '继续巩固 →'
+                    : '下一题 →'}
             </button>
           )}
         </div>
       </div>
     );
   }
-
   // Finish view
   if (currentView === 'finish') {
     // 计算是否还有更多待复习的单词
@@ -2118,6 +2107,41 @@ export function VocabAppContent() {
             </div>
           </div>
 
+          {/* 按考频掌握进度 */}
+          <div className="bg-white rounded-2xl shadow-sm p-4 mb-4 border border-indigo-100">
+            <h3 className="font-medium text-indigo-600 mb-3">按考频掌握进度</h3>
+            <div className="space-y-3">
+              {stats.tierStats.map(t => {
+                const pct = t.total > 0 ? Math.round((t.learnedCount / t.total) * 100) : 0;
+                const cfg = TIER_CONFIG[t.tier];
+                return (
+                  <div key={t.tier} className="p-3 bg-indigo-50 rounded-xl border border-indigo-100">
+                    <div className="flex items-center justify-between mb-2 gap-2">
+                      <span className="flex items-center gap-1.5 font-medium text-indigo-900 min-w-0">
+                        <TierBadge tier={t.tier} compact />
+                        {cfg.label}
+                        <span className="text-[11px] font-normal text-indigo-400 truncate">{cfg.goalLabel}</span>
+                      </span>
+                      <span className="text-sm text-indigo-500 whitespace-nowrap">{pct}%</span>
+                    </div>
+                    <div className="h-2 bg-indigo-100 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${cfg.barColorClass}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <div className="flex gap-3 mt-2 text-xs text-indigo-400">
+                      <span>总数: {t.total}</span>
+                      <span>已学习: {t.learnedCount}</span>
+                      <span>待复习: {t.reviewCount}</span>
+                      <span>困难: {t.hardCount}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Per-category stats */}
           {stats.categoryStats && stats.categoryStats.length > 0 && (
             <div className="bg-white rounded-2xl shadow-sm p-4 mb-4 border border-indigo-100">
@@ -2160,7 +2184,6 @@ export function VocabAppContent() {
       </div>
     );
   }
-
   // Hard words view
   if (currentView === 'hard') {
     const hardWords = allWords.filter(w => w.progress && w.progress.failure_count > 3);
@@ -2210,6 +2233,7 @@ export function VocabAppContent() {
                         <div className="flex items-center gap-3 mb-1">
                           <span className="font-medium text-indigo-900">{word.word}</span>
                           <span className="text-indigo-400 text-xs">{word.phonetic}</span>
+                          <TierBadge tier={word.tier} compact />
                           <span className="text-red-500 text-xs ml-auto">
                             错误 {word.progress?.failure_count} 次
                           </span>
@@ -2233,25 +2257,36 @@ export function VocabAppContent() {
       </div>
     );
   }
-
   // Word list view
   if (currentView === 'list') {
+    // 按考频切换筛选
+    const tierFilteredWords = listTierFilter === 'all'
+      ? allWords
+      : allWords.filter(w => normalizeTier(w.tier) === listTierFilter);
+
     // Group words by semester for better organization
     const wordsBySemester = new Map<number, { semester: Semester; words: WordWithProgress[] }>();
     
     semesters
       .filter(s => selectedSemesterIds.includes(s.id))
       .forEach(s => {
-        const words = allWords.filter(w => w.semester_id === s.id);
+        const words = tierFilteredWords.filter(w => w.semester_id === s.id);
         if (words.length > 0) {
           wordsBySemester.set(s.id, { semester: s, words });
         }
       });
 
+    const tierTabs: { key: 'all' | WordTier; label: string }[] = [
+      { key: 'all', label: '全部' },
+      { key: 'high', label: TIER_CONFIG.high.shortLabel },
+      { key: 'mid', label: TIER_CONFIG.mid.shortLabel },
+      { key: 'low', label: TIER_CONFIG.low.shortLabel },
+    ];
+
     return (
       <div className="min-h-screen p-4" style={{ background: 'linear-gradient(to bottom, #EEF2FF, #fff)' }}>
         <div className="max-w-lg mx-auto">
-          <div className="flex items-center justify-between mb-6">
+          <div className="flex items-center justify-between mb-4">
             <h1 className="text-xl font-bold text-indigo-900">📖 单词列表</h1>
             <button
               onClick={() => setCurrentView('setup')}
@@ -2261,7 +2296,30 @@ export function VocabAppContent() {
             </button>
           </div>
 
-          {allWords.length === 0 ? (
+          {/* 考频切换 */}
+          <div className="flex gap-2 mb-4 flex-wrap">
+            {tierTabs.map(t => (
+              <button
+                key={t.key}
+                onClick={() => setListTierFilter(t.key)}
+                className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
+                  listTierFilter === t.key
+                    ? 'bg-indigo-500 text-white border-indigo-500'
+                    : 'bg-white text-indigo-500 border-indigo-200 hover:bg-indigo-50'
+                }`}
+              >
+                {t.label}
+                {t.key !== 'all' && (
+                  <span className="ml-1 opacity-80">
+                    {allWords.filter(w => normalizeTier(w.tier) === t.key).length}
+                  </span>
+                )}
+                {t.key === 'all' && <span className="ml-1 opacity-80">{allWords.length}</span>}
+              </button>
+            ))}
+          </div>
+
+          {tierFilteredWords.length === 0 ? (
             <div className="bg-white rounded-2xl shadow-sm p-4 text-center py-8 text-indigo-500 border border-indigo-100">
               请先选择分类
             </div>
@@ -2284,7 +2342,20 @@ export function VocabAppContent() {
                         }`} />
                         <span className="font-medium text-indigo-900">{word.word}</span>
                         <span className="text-indigo-400 text-xs">{word.phonetic}</span>
+                        <TierBadge tier={normalizeTier(word.tier)} compact />
                         <span className="text-indigo-600 text-sm truncate flex-1 text-right">{word.meaning}</span>
+                        <span className="flex items-center gap-1 flex-shrink-0">
+                          {word.collocations && word.collocations.length > 0 && (
+                            <span className="text-[10px] text-indigo-400 bg-indigo-50 rounded px-1.5 py-0.5">
+                              搭配 {word.collocations.length}
+                            </span>
+                          )}
+                          {word.word_forms && word.word_forms.length > 0 && (
+                            <span className="text-[10px] text-violet-400 bg-violet-50 rounded px-1.5 py-0.5">
+                              变形 {word.word_forms.length}
+                            </span>
+                          )}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -2303,6 +2374,5 @@ export function VocabAppContent() {
       </div>
     );
   }
-
   return null;
 }

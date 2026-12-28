@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDB } from '@/lib/db-helpers';
+import { normalizeImportWord, parseTierStrict, serializeVocabRow } from '@/lib/vocab-schema';
+import type { NormalizedImportWord } from '@/lib/vocab-schema';
 
 
 // 验证管理员权限
@@ -78,19 +80,13 @@ export async function POST(request: Request) {
       startOrder = (maxOrderResult as any).max_order + 1;
     }
 
-    // 转换单词格式 - 支持多种格式
-    const wordsToInsert = words.map((w: any, idx: number) => ({
-      semester_id: semesterId,
-      word: w.w || w.word || w.wordText,
-      phonetic: w.p || w.phonetic || w.phoneticText || null,
-      meaning: w.m || w.meaning || w.meaningText,
-      example_en: w.ex || w.exampleEn || w.example_en || w.example || null,
-      example_cn: w.exc || w.exampleCn || w.example_cn || w.exampleCnText || null,
-      order: startOrder + idx,
-    }));
+    // 归一化单词格式（兼容旧简写与考频/深度元数据扩展字段）
+    const normalized = words
+      .map((w: any, idx: number) => ({ item: normalizeImportWord(w), idx }))
+      .filter((x): x is { item: NormalizedImportWord; idx: number } => x.item !== null);
 
     // 过滤掉无效数据
-    const validWords = wordsToInsert.filter(w => w.word && w.meaning);
+    const validWords = normalized;
 
     if (validWords.length === 0) {
       return NextResponse.json({ 
@@ -102,33 +98,53 @@ export async function POST(request: Request) {
     let insertedCount = 0;
     const errors = [];
 
-    for (const word of validWords) {
+    for (const entry of validWords) {
+      const item = entry.item;
       try {
-        // ON CONFLICT：同分类同名词条已存在时刷新内容（重复导入幂等，不再产生重复行）
+        // ON CONFLICT：同分类同名词条已存在时原地无损刷新
+        // 旧格式词表重导不会覆盖已维护的 tier/collocations/word_forms/usage_note/exercises
         await db
           .prepare(`
-            INSERT INTO vocab_words (semester_id, word, phonetic, meaning, example_en, example_cn, "order")
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO vocab_words (
+              semester_id, word, phonetic, meaning, example_en, example_cn, "order",
+              tier, collocations, word_forms, usage_note, exercises
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(semester_id, word) DO UPDATE SET
-              phonetic = excluded.phonetic,
-              meaning = excluded.meaning,
-              example_en = excluded.example_en,
-              example_cn = excluded.example_cn
+              phonetic     = COALESCE(NULLIF(excluded.phonetic, ''), vocab_words.phonetic),
+              meaning      = excluded.meaning,
+              example_en   = COALESCE(NULLIF(excluded.example_en, ''), vocab_words.example_en),
+              example_cn   = COALESCE(NULLIF(excluded.example_cn, ''), vocab_words.example_cn),
+              tier         = CASE WHEN ? = 1 THEN excluded.tier ELSE vocab_words.tier END,
+              collocations = CASE WHEN ? = 1 THEN excluded.collocations ELSE vocab_words.collocations END,
+              word_forms   = CASE WHEN ? = 1 THEN excluded.word_forms ELSE vocab_words.word_forms END,
+              usage_note   = CASE WHEN ? = 1 THEN excluded.usage_note ELSE vocab_words.usage_note END,
+              exercises    = CASE WHEN ? = 1 THEN excluded.exercises ELSE vocab_words.exercises END
           `)
           .bind(
-            word.semester_id,
-            word.word,
-            word.phonetic,
-            word.meaning,
-            word.example_en,
-            word.example_cn,
-            word.order
+            semesterId,
+            item.word,
+            item.phonetic,
+            item.meaning,
+            item.example_en,
+            item.example_cn,
+            startOrder + entry.idx,
+            item.tier,
+            item.collocationsJson,
+            item.wordFormsJson,
+            item.usageNote,
+            item.exercisesJson,
+            item.hasTier ? 1 : 0,
+            item.hasCollocations ? 1 : 0,
+            item.hasWordForms ? 1 : 0,
+            item.hasUsageNote ? 1 : 0,
+            item.hasExercises ? 1 : 0
           )
           .run();
         
         insertedCount++;
       } catch (err) {
-        errors.push(`单词 "${word.word}": ${String(err)}`);
+        errors.push(`单词 "${item.word}": ${String(err)}`);
       }
     }
 
@@ -157,14 +173,79 @@ export async function GET(request: Request) {
 
     const db = getDB();
 
-    const result = await db
-      .prepare('SELECT * FROM vocab_words WHERE semester_id = ? ORDER BY "order" ASC')
-      .bind(parseInt(semesterId))
-      .all();
+    // 可选考频层级过滤（parseTierStrict 校验别名；非法/缺省则不过滤）
+    const tierParam = parseTierStrict(searchParams.get('tier'));
 
-    return NextResponse.json({ words: result.results, count: result.results.length });
+    const result = tierParam
+      ? await db
+          .prepare('SELECT * FROM vocab_words WHERE semester_id = ? AND tier = ? ORDER BY "order" ASC')
+          .bind(parseInt(semesterId), tierParam)
+          .all()
+      : await db
+          .prepare('SELECT * FROM vocab_words WHERE semester_id = ? ORDER BY "order" ASC')
+          .bind(parseInt(semesterId))
+          .all();
+
+    return NextResponse.json({
+      words: result.results.map((r) => serializeVocabRow(r as Record<string, any>)),
+      count: result.results.length,
+    });
   } catch (error) {
     console.error('Error:', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+  }
+}
+
+// PATCH - 批量修改单词考频层级（仅管理员）
+export async function PATCH(request: Request) {
+  try {
+    const body = await request.json();
+    const { adminUsername, wordIds, tier } = body;
+
+    if (!adminUsername) {
+      return NextResponse.json({ error: '需要管理员权限' }, { status: 403 });
+    }
+
+    const validTier = parseTierStrict(tier);
+    if (!validTier) {
+      return NextResponse.json({ error: '无效的考频层级' }, { status: 400 });
+    }
+
+    if (!Array.isArray(wordIds) || wordIds.length === 0) {
+      return NextResponse.json({ error: '请选择至少一个单词' }, { status: 400 });
+    }
+
+    const ids = wordIds
+      .map((id: unknown) => Number(id))
+      .filter((n: number) => Number.isInteger(n) && n > 0);
+
+    if (ids.length === 0) {
+      return NextResponse.json({ error: '无效的单词 ID 列表' }, { status: 400 });
+    }
+
+    const db = getDB();
+
+    // 验证管理员权限
+    const adminCheck = await checkAdmin(db, adminUsername);
+    if (!adminCheck.success) {
+      return NextResponse.json({ error: adminCheck.error }, { status: 403 });
+    }
+
+    // 分批执行避免 SQLite 绑定变量超限（每批 80 个）
+    let updated = 0;
+    for (let i = 0; i < ids.length; i += 80) {
+      const chunk = ids.slice(i, i + 80);
+      const placeholders = chunk.map(() => '?').join(',');
+      const res = await db
+        .prepare(`UPDATE vocab_words SET tier = ? WHERE id IN (${placeholders})`)
+        .bind(validTier, ...chunk)
+        .run();
+      updated += res.meta?.changes ?? 0;
+    }
+
+    return NextResponse.json({ success: true, updated, tier: validTier });
+  } catch (error) {
+    console.error('Error batch updating tier:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
