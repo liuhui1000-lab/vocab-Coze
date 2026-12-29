@@ -1654,7 +1654,17 @@ export function VocabAppContent() {
         <div className="max-w-lg mx-auto space-y-2">
           {/* Header with user info */}
           <div className="text-center py-1.5">
-            <h1 className="text-xl font-bold text-indigo-600">📚 中考词汇通</h1>
+            <h1 className="text-xl font-bold text-indigo-600 inline-flex items-baseline justify-center gap-1.5">
+              <span>📚 中考词汇通</span>
+              {process.env.NEXT_PUBLIC_APP_VERSION && (
+                <span
+                  className="text-[10px] font-mono font-normal text-indigo-300 bg-indigo-50/80 border border-indigo-100 rounded px-1.5 py-0.5 leading-none"
+                  title={process.env.NEXT_PUBLIC_BUILD_TIME ? `构建时间：${process.env.NEXT_PUBLIC_BUILD_TIME} (UTC)` : '当前部署版本'}
+                >
+                  {process.env.NEXT_PUBLIC_APP_VERSION}
+                </span>
+              )}
+            </h1>
             <div className="flex items-center justify-center gap-2 mt-0.5">
               <span className="text-indigo-400 text-xs">
                 {isAnonymous ? '访客模式（进度随设备保存，登录后可保留）' : `用户：${displayName(username)}`}
