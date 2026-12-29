@@ -145,15 +145,24 @@ function tierOf(e, modeB) {
       if (highB) return 'high';
       if (e.stars === 1) return 'mid';
     } else {
-      if (e.stars >= 1 || e.has_tip) return 'high';
-      if (e.stars === 0 && (APPENDIX_CORE.has(e.word.toLowerCase()) || hasExtra)) return 'mid';
+      if (e.stars >= 1 || e.has_tip || APPENDIX_CORE.has(e.word.toLowerCase())) return 'high';
     }
-    if (e.stars === 0 && APPENDIX_CORE.has(e.word.toLowerCase())) return 'high';
-    return hasExtra || (e.stars === 0 && APPENDIX_CORE.has(e.word.toLowerCase())) ? 'mid' : 'low';
+    return hasExtra ? 'mid' : 'low';
   }
   if (e.source_unit === 'unit2_words' || e.source_unit === 'unit3_words') return 'mid';
-  return 'low'; // 附录五～八 / 第四单元生僻词等
+  // 第四单元：实词（动/形/副或兼类）归 mid；纯名词中仅生僻具象名词留 low
+  const pos = posTags(e.pos_meanings);
+  if (pos.some((p) => p !== 'n.') || !pos.length) return 'mid';
+  return CONCRETE_LOW.has(e.word.toLowerCase().replace(/ /g, '_')) ? 'low' : 'mid';
 }
+
+const posTagRe = /\b(n|v|adj|adv|prep|pron|conj|num|int|art|aux|modal|vt|vi)\./g;
+function posTags(pm) {
+  const s = Array.isArray(pm) ? pm.map((x) => (typeof x === 'string' ? x : `${x.pos || ''} ${x.meaning || ''}`)).join(' | ') : String(pm || '');
+  return [...new Set((s.toLowerCase().match(posTagRe) || []))];
+}
+// 第四单元保留 low 的生僻具象名词（人工核定）
+const CONCRETE_LOW = new Set(('ankle blog calf calligraphy goalkeeper goat grain soy sauce bulb changer cloth coal container escalator heatwave herb nightingale noticeboard nut peacock penicillin runway spring roll storyteller swan symphony hairdresser spider sticker tailor waterfall woods branch chorus jasmine leaflet nest palm treetop trumpet trunk dishwasher elevator handprint headset heater litre magician mud roll tube typhoon pottery sculptor fishnet cheerleader bluetooth solar cell solar panel touch screen dj ict it vip footprint gear printer webcam fingerprint firework homework'.split(' ')));
 
 // ---------- 3. col 清洗（§1.2 坑2） ----------
 function cleanPhrase(s) {
@@ -182,33 +191,9 @@ function buildCol(e) {
 }
 
 // ---------- 4. wf 合并（grammar_hint + 词形拓展） ----------
-const HINT_LABEL = { '复': 'pl.', '过去式': 'past', '过去分词': 'pp', '三单': '3sg', '现在分词': 'ing', '比较级': 'comp', '最高级': 'sup' };
-function buildWf(e) {
-  const out = [];
-  const hint = String(e.grammar_hint || '').trim();
-  if (hint) {
-    const m = hint.match(/^(\S+)\s+(.+)$/);
-    if (m) out.push({ form: m[2], label: HINT_LABEL[m[1]] || m[1], cn: '' });
-    else out.push({ form: hint, label: '?', cn: '' });
-  }
-  for (const f of e.forms_raw || []) {
-    const label = String(f.label ?? '').trim();
-    if (!label) continue; // validate 阻断项：wf 项缺非空 label 时丢弃
-    out.push({ form: f.form, label, cn: f.cn || '' });
-  }
-  return out;
-}
-
-// ---------- note 浓缩（≤80 字） ----------
-function buildNote(e) {
-  const parts = [];
-  if (e.tip_text) parts.push(e.tip_text.slice(0, 40));
-  if ((e.synonyms || []).length) parts.push(`近义: ${e.synonyms.join('/')}`);
-  if ((e.antonyms || []).length) parts.push(`反义: ${e.antonyms.join('/')}`);
-  const templates = (e.phrases_raw || []).map((p) => p.en).filter((s) => /sb\.|sth\.|=/.test(s));
-  if (templates.length) parts.push(templates.join('；'));
-  return parts.join('；').slice(0, 80) || null;
-}
+// 2026-12-29：解析逻辑移到 handbook-wf.mjs（旧版按首个空格切分，会把音标/括号切进词形）
+import { buildWf } from './handbook-wf.mjs';
+import { buildWf, buildNote } from './handbook-wf.mjs';
 
 // ---------- 6. 四路落位 ----------
 function routeOf(e) {

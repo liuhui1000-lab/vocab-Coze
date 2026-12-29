@@ -2,7 +2,8 @@
 /**
  * vocab-snapshot.mjs — 从线上 admin API 拉全量词表落快照（与旧 snapshots/vocab-snapshot-*.json 同构）
  * 用法: node scripts/vocab-snapshot.mjs [--out snapshots/vocab-snapshot-YYYYMMDD.json]
- * 键映射: w=word p=phonetic m=meaning ex=example_en exc=example_cn t=tier col=collocations wf=word_forms note=note exq=example_questions sid=semester_id
+ * 键映射: w=word p=phonetic m=meaning ex=example_en exc=example_cn t=tier col=collocations wf=word_forms note=usage_note exq=exercises id=word id sid=semester_id
+ *   （2026-12-29 修正：此前误读 r.note / r.example_questions，导致快照丢失全部 usage_note / exercises）
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -49,10 +50,10 @@ for (const sid of sids) {
   const arr = Array.isArray(d) ? d : d.words || d.rows || d.data || [];
   for (const r of arr) {
     rows.push({
-      w: r.word, p: r.phonetic, m: r.meaning,
+      id: r.id, w: r.word, p: r.phonetic, m: r.meaning,
       ex: r.example_en, exc: r.example_cn,
       t: r.tier, col: parseMaybe(r.collocations), wf: parseMaybe(r.word_forms),
-      note: r.note, exq: parseMaybe(r.example_questions), sid,
+      note: r.usage_note ?? r.note ?? null, exq: parseMaybe(r.exercises ?? r.example_questions), sid,
     });
   }
   console.log(`sid ${sid}: ${arr.length}`);

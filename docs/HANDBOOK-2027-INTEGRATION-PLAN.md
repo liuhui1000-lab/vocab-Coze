@@ -323,7 +323,7 @@
 - `compare` 四桶：已存在 1222 / 假缺失归一 6 / 人工复核 171 / 真新增 248；wf 缺 label 5 处按图修 master（flight、twice、France、humorous、wake）后重跑全链。
 - 落位 8 分类 **2069 行**（sid6=321、7=284、8=133、9=154、10=54、12=489、14=269、15=365），`validate` 全绿，非清空导入 8/8 HTTP 200；加阶段 1 的 176 行全书共 2245 行入库。
 - 导入后快照 `snapshots/vocab-snapshot-post-stage2.json`：**4006 词 / 9 分类**（sid15=394）；三档 high 2999 / mid 489 / low 518——high 偏重主因历史 3550 词本就全 high；考纲新词 high 52.6% 越 35–45% 区间 = 公式 B 预期行为，再平衡留单独一轮。
-- uncertain 终单（留人工复核）：e 20（tip 18 + pos 2）/ f 9 对象 7 条目 / g 0 / h 0 / i 1（1622 touch 教材框）。
+- uncertain 终单（留人工复核，按 master 批精确统计）：e 20 对象 / 18 唯一词条（tip 18 + pos 2）/ f 23 对象 / 20 唯一词条 / g 0 / h 0 / i 2 对象 / 2 唯一词条（1467 somebody/someone、1622 touch）。
 - 工具链：新增 `handbook-merge-stage2.mjs`、`vocab-snapshot.mjs`、`render-pages.mjs`（mupdf 渲染 p272–p402 补 131 页页图，依赖 `tmp-tools/node_modules/mupdf`）；`handbook-stage1-import.mjs` 加目录参数；`.gitignore` 补 `tmp-tools/`、`tmp-npm-cache/`。
 - **页码对账裁决**：plan 页码 = 印刷页（印刷 = 文件页 − 7）；阶段 3 词组表印刷 264–302 = 文件 271–309；二～四单元印刷 303–382 = 文件 310–389（p310 页顶 = 第二单元页头、印刷 303 已目验）；附录印刷 383–395 = 文件 390–402（全书 402 文件页）。
 - 派发：`extract-phrases` / `extract-units` / `extract-appendix` 三批并行（阶段 3 + 阶段 4）；entry_no 分段：词组 1786–、单元 5000–、附录 6000–。
@@ -332,7 +332,7 @@
 - 词组：347 唯一条目 entry 1786–2132（straddle 3 对折叠：1814/1822/1836）；312 行带 parent_word 挂靠 186 母词 → 母词 `col[]` 增强（post-stage2 快照旧 col + 新词组去重，按母词所在 sid 分桶）；37 条无挂靠（`be made up of` 显式 no_parent 防误挂 up）；sid13「固定搭配」新增 347 行，存量模板治理 0 条（省略号混写未出现）；9 分类 533 行导入全 200。
 - 单元二～四：j 批 844 行（straddle 36 归一；unit2=278 / unit3=133 / unit4=433；entry 5000–5807 无缺号）；`compare` 四桶 已存在 544 / 归一 4 / 复核 102 / 真新增 158；落位 9 分类 **884 行**（sid6=42、7=201、8=124、9=119、10=29、12=76、13=17、14=136、15=140）全 200；tier 公式沿用校准版：unit2/3=mid、unit4=low。
 - 工具链：新增 `handbook-phrases-route.mjs`（词组→sid13 + 母词 col 增强 + sid13 治理）、`handbook-appendix-route.mjs`；`handbook-import-gen.mjs` wf 缺 label 项丢弃（validate 阻断项前置）；`meaning()` 兼容字符串 pos_meanings；`vocab-snapshot.mjs` sids 并集 `/api/semesters` 活跃分类。
-- uncertain 终单：词组 0；单元 1（living conditions: phrase_extra）；连同阶段 2 的 e 20 / f 9 对象 7 条目 / g 0 / h 0 / i 1 留人工复核。
+- uncertain 终单：词组 0；单元 1（living conditions: phrase_extra）；连同阶段 2 的 e 20 / f 23 / i 2 与附录 k 4 / k2 51 留人工复核（合计 107 对象 / 102 唯一词条，详见文末修后验收段）。
 
 ### 2026-12-29 · 阶段 4 完成（附录一～八，印刷 383–395）+ 全量收尾
 - 附录五～八：k 批 56 词 → 新建分类 **id 16「文化与专名识读」**（slug `culture-proper-nouns`、order 11）全 low、保留专名大小写；
@@ -340,3 +340,9 @@
 - 老账号抽查：admin / laman / afei / xl 四账号进度完好（learned 503 / 664 / 347 / 133，due 队列正常），老词语义/音标未被误清（another / about 语义在库）；
 - 导入后快照 `snapshots/vocab-snapshot-post-stage3.json`：**4543 词 / 11 分类**（sid16=56；sid11 仍 0 词）；三档 high 2392 / mid 988 / low 1163；
 - 清理：红线 5 执行——本地 PDF（51 MB）与 `tmp-handbook/pages/` 样图已删除；`.gitignore` 防护保留。
+
+### 2026-12-29 · 审计报告（`docs/AUDIT-POST-STAGE4-DATA.md`）修后验收
+- 复核清单全量统计：107 对象 / 102 唯一词条（不含 k2 为 56 对象 / 51 唯一词条），逐条处理状态见 `docs/REVIEW-TABLE-UNCERTAIN.md`；3 条斜杠双词头（although/though、everybody/*everyone、somebody/someone）经 `expandSlashHeads` 拆分入库，余 0 条待人工确认。
+- 修快照脚本 `scripts/vocab-snapshot.mjs` 字段映射（`usage_note`/`exercises`），重拉无损快照 `snapshots/vocab-snapshot-pre-fix-20261229.json`。
+- 6 步修复全部落库：`wf` 248→0、`heads` 19→0（10 合并 + 17 重命名 + 拆分 everybody/everyone）、`meanings` 34→0（含 `can` 的 `《美>` 错引号）、`col` 59→0、`sid13` 重复 11→0 / 模板 high 62→0；`sid12` 小学 256→high；`unit4` 345→mid（保 61 具象名词 low）、`sid6 second`→high、`sid6–10` 手册外老词 365→low；`fill` 98 条补音标/例句、`exnl` 48 行折叠、`notes` 262 条按句末重建。
+- 修后快照 `tmp-handbook/verify-snapshot.json`：**4522 词 / 11 分类**；三档 high 2237 (49.5%) / mid 1256 (27.8%) / low 1029 (22.8%)；快照 `note` 非空 646 行（≥600）；老账号进度与修复前 100% 一致（admin 503 / laman 664 / afei 347 / xl 133）。
