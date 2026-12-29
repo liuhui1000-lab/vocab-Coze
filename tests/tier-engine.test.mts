@@ -356,6 +356,76 @@ test('buildContextQuestion：句中命中变形词时标记 isInflected=true 且
   assert.equal(q.fillDisplay, 'cycling');
 });
 
+test('high / low 档：含精编 exq[context] 时启用 context_quiz，且预设干扰项同步小写防泄密', () => {
+  const highCtx = mk(301, 'none', 'pron. 没有任何东西', {
+    tier: 'high',
+    exercises: [
+      {
+        type: 'context',
+        sentence: '— How many eggs are left? — ______.',
+        answer: 'None',
+        distractors: ['Nothing', 'No one', 'Nobody'],
+      },
+    ],
+  });
+  assert.deepEqual(planWordStudySteps(withProgress(highCtx), true, POOL).studySteps, [
+    'learn',
+    'context_quiz',
+    'spell',
+  ]);
+  assert.deepEqual(
+    planWordStudySteps(withProgress(highCtx, progress({ interval: 1 })), false, POOL).studySteps,
+    ['context_quiz', 'spell']
+  );
+
+  const highCtxDeep = mk(302, 'above', 'prep. 在……上面', {
+    tier: 'high',
+    word_forms: [{ form: 'above all', label: 'n.' }],
+    exercises: [
+      {
+        type: 'context',
+        sentence: 'The temperature stayed ______ freezing.',
+        answer: 'above',
+        distractors: ['on', 'over', 'under'],
+      },
+    ],
+  });
+  assert.deepEqual(
+    planWordStudySteps(withProgress(highCtxDeep, progress({ interval: 3 })), false, POOL).studySteps,
+    ['context_quiz', 'transform']
+  );
+
+  const lowCtx = mk(303, 'cloth', 'n. 布料', {
+    tier: 'low',
+    exercises: [
+      {
+        type: 'context',
+        sentence: 'She used a piece of ______ to clean the glass.',
+        answer: 'cloth',
+        distractors: ['clothes', 'clothing', 'dress'],
+      },
+    ],
+  });
+  assert.deepEqual(planWordStudySteps(withProgress(lowCtx), true, POOL).studySteps, [
+    'learn',
+    'context_quiz',
+  ]);
+  assert.deepEqual(
+    planWordStudySteps(withProgress(lowCtx, progress({ interval: 2 })), false, POOL).studySteps,
+    ['context_quiz']
+  );
+
+  // 预设干扰项同步小写，fillDisplay 保留句首大写
+  const q = buildContextQuestion(highCtx, POOL);
+  assert.ok(q);
+  assert.equal(q.subType, 'cloze_word');
+  assert.equal(q.correctAnswer, 'none');
+  assert.equal(q.fillDisplay, 'None');
+  for (const opt of q.options) {
+    assert.equal(opt, opt.toLowerCase(), `选项 ${opt} 不应泄露大小写`);
+  }
+});
+
 test('buildTransformQuestion：过滤非词形标签、标签中文化、避免同词族双挖空', () => {
   // 非词形标签全部过滤，返回 null
   const nonMorph = mk(201, 'favourite', 'adj. 最喜爱的', {

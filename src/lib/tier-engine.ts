@@ -305,9 +305,13 @@ export function buildContextQuestion(
 ): ContextQuizQuestion | null {
   const custom = word.exercises?.find((e) => e.type === 'context');
   if (custom) {
-    // 防止句首大写泄露答案：非专有名词统一以小写展示选项，fillDisplay 保留精确回填词
-    const optionCorrect = isProperNoun(word.word) ? custom.answer : custom.answer.toLowerCase();
-    const distractors = pickEnglishDistractors(word, optionCorrect, allWords, 3, custom.distractors);
+    // 防止句首大写泄露答案：非专有名词统一将正确项与预设干扰项一并小写展示，fillDisplay 保留精确回填词
+    const lowercaseOptions = !isProperNoun(word.word);
+    const optionCorrect = lowercaseOptions ? custom.answer.toLowerCase() : custom.answer;
+    const presetDistractors = lowercaseOptions
+      ? (custom.distractors ?? []).map((d) => d.toLowerCase())
+      : (custom.distractors ?? []);
+    const distractors = pickEnglishDistractors(word, optionCorrect, allWords, 3, presetDistractors);
     if (distractors.length < 1) return null;
     return {
       mode: 'context_quiz',
@@ -473,10 +477,13 @@ export function planWordStudySteps(
   const tier = normalizeTier(word.tier);
   const cfg = TIER_CONFIG[tier];
 
+  const hasCuratedContext = Boolean(word.exercises?.some((e) => e.type === 'context'));
+
   if (tier === 'low') {
+    const testStep: StudyMode = hasCuratedContext ? 'context_quiz' : 'quiz';
     return {
-      studySteps: isNewWord ? ['learn', 'quiz'] : ['quiz'],
-      penaltyMode: 'quiz',
+      studySteps: isNewWord ? ['learn', testStep] : [testStep],
+      penaltyMode: testStep,
       penaltyTarget: cfg.penaltyTarget, // 1
     };
   }
@@ -514,13 +521,16 @@ export function planWordStudySteps(
     cfg.deepReviewMinInterval !== null &&
     interval >= cfg.deepReviewMinInterval &&
     buildTransformQuestion(word) !== null;
+  const highMeaningStep: StudyMode = hasCuratedContext ? 'context_quiz' : 'quiz';
 
   return {
     studySteps: isNewWord
-      ? ['learn', 'quiz', 'spell']
+      ? ['learn', highMeaningStep, 'spell']
       : canDeepReview
-        ? ['transform']
-        : ['quiz', 'spell'],
+        ? hasCuratedContext
+          ? ['context_quiz', 'transform']
+          : ['transform']
+        : [highMeaningStep, 'spell'],
     penaltyMode: 'spell',
     penaltyTarget: cfg.penaltyTarget, // 3
   };

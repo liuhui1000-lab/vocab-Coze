@@ -9,8 +9,8 @@
         "sentence": "After six months of practice, Tom is ______ to swim across the pool now.",
         "cn": "练习了六个月后，汤姆现在能够游过泳池了。",
         "answer": "able",
-        "distractors": ["can", "possible", "likely"],
-        "explanation": "be able to do sth. 表示「能够做某事」；can 是情态动词不与 is 连用；possible 不用人作主语。"
+        "distractors": ["can", "possible", "capable"],
+        "explanation": "be able to do sth. 表示「能够做某事」；can 是情态动词不与 is 连用；possible 不用人作主语；capable 接 of doing，不接 to do。"
       }
     ]
   },
@@ -111,8 +111,8 @@
     "exercises": [
       {
         "type": "context",
-        "sentence": "It took me one and a ______ hours to finish the science project.",
-        "cn": "完成这个科学项目花了我一个半小时。",
+        "sentence": "It took me ninety minutes — one and a ______ hours to finish the science project.",
+        "cn": "我花了九十分钟——也就是一个半小时——才完成这个科学项目。",
         "answer": "half",
         "distractors": ["second", "quarter", "third"],
         "explanation": "「一个半小时」固定表达为 one and a half hours 或 an hour and a half。"
@@ -126,8 +126,8 @@
     "exercises": [
       {
         "type": "transform",
-        "sentence": "Listen! I hear someone ______ in the next room.",
-        "cn": "听！我听见隔壁房间有人正在唱歌。",
+        "sentence": "Listen! I hear someone ______ in the next room right now.",
+        "cn": "听！我听见隔壁房间此刻有人正在唱歌。",
         "prompt": "sing",
         "answer": "singing",
         "explanation": "Listen! 提示动作正在进行，感官动词用 hear sb. doing sth. 表示「听见某人正在做某事」。"
@@ -264,8 +264,8 @@
         "sentence": "Although many people live in the city, he still feels ______ without close friends.",
         "cn": "虽然城市里有很多人，但没有亲密的朋友，他仍然感到孤独。",
         "answer": "lonely",
-        "distractors": ["alone", "along", "only"],
-        "explanation": "lonely 表示主观心理上的「孤独、寂寞」，常接 feel 等连系动词；alone 仅表客观「独自」。"
+        "distractors": ["lone", "along", "only"],
+        "explanation": "lonely 表示主观心理上的「孤独、寂寞」，常接 feel 等连系动词；lone 多作定语，不作表语。"
       }
     ]
   },
@@ -324,7 +324,7 @@
         "sentence": "— How many eggs are left in the basket? — ______.",
         "cn": "——篮子里还剩几个鸡蛋？——一个也没有了。",
         "answer": "None",
-        "distractors": ["Nothing", "No one", "Nobody"],
+        "distractors": ["nothing", "no one", "nobody"],
         "explanation": "回答 how many / how much 的数量提问，表示「一个也没有」固定用 none；nothing 回答 what，no one / nobody 回答 who。"
       }
     ]
@@ -339,7 +339,7 @@
         "sentence": "— What is in that empty box? — ______.",
         "cn": "——那个空盒子里有什么？——什么也没有。",
         "answer": "Nothing",
-        "distractors": ["None", "No one", "Nobody"],
+        "distractors": ["none", "no one", "nobody"],
         "explanation": "回答 what（有什么事物）时表示「什么都没有」用 nothing；none 用于回答 how many / how much。"
       }
     ]
@@ -624,7 +624,7 @@
         "sentence": "______ useful advice you gave me just now!",
         "cn": "你刚才给我的建议多么有用啊！",
         "answer": "What",
-        "distractors": ["How", "What a", "What an"],
+        "distractors": ["how", "what a", "what an"],
         "explanation": "advice 是不可数名词，感叹句用「What + 形容词 + 不可数名词 + 主语 + 谓语！」，不加 a/an。"
       }
     ]
@@ -639,7 +639,7 @@
         "sentence": "— ______ were you late for school this morning? — Because my bike broke down.",
         "cn": "——今天早上你为什么上学迟到了？——因为我的自行车坏了。",
         "answer": "Why",
-        "distractors": ["When", "Where", "How"],
+        "distractors": ["when", "where", "how"],
         "explanation": "答句用 Because 解释原因，提问原因固定用特殊疑问词 Why。"
       }
     ]
@@ -819,8 +819,8 @@
         "sentence": "Over fifty students have ______ the school speech competition.",
         "cn": "已有五十多名学生报名参加了学校演讲比赛。",
         "answer": "entered for",
-        "distractors": ["joined", "attended", "entered"],
-        "explanation": "enter for 表示「报名参加（比赛/考试）」；join 多指加入组织/社团；attend 多指正式出席（会议/课程）。"
+        "distractors": ["joined in", "attended", "entered into"],
+        "explanation": "enter for 表示「报名参加（比赛/考试）」；join in 多指参与活动，不常用作报名；attend 多指正式出席（会议/课程）；enter into 后接协议/讨论，不接比赛。"
       }
     ]
   },
@@ -834,7 +834,7 @@
         "sentence": "The young actor looks very ______ in his dark blue suit.",
         "cn": "这位年轻男演员穿着深蓝色西装看起来非常英俊。",
         "answer": "handsome",
-        "distractors": ["pretty", "beautifully", "lovely"],
+        "distractors": ["pretty", "beautifully", "ugly"],
         "explanation": "handsome 常形容男性「英俊的」；pretty 多形容女性或小孩「漂亮的」；look 后接形容词不接副词 beautifully。"
       }
     ]
