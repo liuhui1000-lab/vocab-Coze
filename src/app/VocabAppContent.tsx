@@ -1880,10 +1880,10 @@ export function VocabAppContent() {
                 <div className="mt-6 text-center">
                   <div className="text-xl text-indigo-800">{currentWord.meaning}</div>
                   {currentWord.example_en && (
-                    <div className="mt-4 p-4 bg-indigo-50 rounded-xl text-left w-full border border-indigo-100">
-                      <div className="text-indigo-900">{currentWord.example_en}</div>
+                    <div className="mt-4 p-3.5 bg-indigo-50 rounded-xl text-left w-full border border-indigo-100">
+                      <div className="text-indigo-900 text-sm leading-relaxed">{currentWord.example_en}</div>
                       {currentWord.example_cn && (
-                        <div className="text-indigo-500 text-sm mt-1">{currentWord.example_cn}</div>
+                        <div className="text-indigo-500 text-xs mt-1">{currentWord.example_cn}</div>
                       )}
                     </div>
                   )}

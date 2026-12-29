@@ -52,20 +52,22 @@ export function LearnCardExtras({ word, compact = false }: LearnCardExtrasProps)
 
       {shownWordForms.length > 0 && (
         <div>
-          <div className={`font-semibold text-indigo-400 mb-1.5 ${compact ? 'text-[11px]' : 'text-xs'}`}>
+          <div className={`font-semibold text-violet-600 mb-1.5 ${compact ? 'text-xs' : 'text-sm'}`}>
             🔄 词形变化
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-2">
             {shownWordForms.map((f, i) => (
               <span
                 key={`${f.form}-${i}`}
-                className={`inline-flex items-center gap-1 rounded-lg bg-white border border-indigo-100 text-indigo-900 ${
-                  compact ? 'px-1.5 py-0.5 text-[11px]' : 'px-2 py-1 text-xs'
+                className={`inline-flex items-center gap-1.5 rounded-lg bg-violet-50/70 border border-violet-200 text-indigo-950 ${
+                  compact ? 'px-2 py-1 text-sm' : 'px-3 py-1.5 text-base'
                 }`}
               >
-                <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-medium text-indigo-600">{f.label}</span>
-                <span className="font-semibold">{f.form}</span>
-                {f.cn && <span className="text-indigo-400 font-normal">{f.cn}</span>}
+                <span className={`rounded bg-violet-100 px-1.5 py-0.5 font-semibold text-violet-700 ${compact ? 'text-[11px]' : 'text-xs'}`}>
+                  {f.label}
+                </span>
+                <span className="font-bold">{f.form}</span>
+                {f.cn && <span className={`text-indigo-500 font-normal ${compact ? 'text-xs' : 'text-sm'}`}>{f.cn}</span>}
               </span>
             ))}
           </div>
