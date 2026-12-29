@@ -113,6 +113,9 @@ export function VocabAppContent() {
 
   // 单词进度本地缓存
   const unsavedProgressRef = useRef<{ [wordId: number]: any }>({});
+  // 分类词表内存缓存 + 竞态请求序号（避免连点分类时重复拉全量词表/旧响应覆盖新选择）
+  const vocabCacheRef = useRef<Map<number, VocabWord[]>>(new Map());
+  const loadRequestIdRef = useRef(0);
 
   // 缓存本地进度到 localStorage
   const cacheLocalProgress = useCallback((wordId: number, progressUpdate: any) => {
@@ -650,23 +653,36 @@ export function VocabAppContent() {
     }
   }, [isLoggedIn, username, semesters]);
 
-  // 加载单词和进度
+  // 加载单词和进度（带内存缓存 + 250ms 防抖 + 竞态保护，避免连续多选分类时反复重拉）
   useEffect(() => {
-    async function loadWords() {
-      if (selectedSemesterIds.length === 0 || !username) {
-        setAllWords([]);
-        return;
-      }
+    if (!isLoggedIn || !username) return;
+    if (selectedSemesterIds.length === 0) {
+      loadRequestIdRef.current += 1;
+      setAllWords([]);
+      setIsLoading(false);
+      return;
+    }
 
-      setIsLoading(true);
+    const requestId = ++loadRequestIdRef.current;
+    const missingIds = selectedSemesterIds.filter(id => !vocabCacheRef.current.has(id));
+
+    // 若全部已缓存，先立即同步显示词表，只后台静默更新进度
+    setIsLoading(true);
+    const timer = setTimeout(async () => {
       try {
-        const wordsPromises = selectedSemesterIds.map(id => fetchVocabWords(id));
-        const wordsArrays = await Promise.all(wordsPromises);
-        const allWordsFlat = wordsArrays.flat();
+        if (missingIds.length > 0) {
+          const fetchedArrays = await Promise.all(missingIds.map(id => fetchVocabWords(id)));
+          missingIds.forEach((id, idx) => {
+            vocabCacheRef.current.set(id, fetchedArrays[idx] || []);
+          });
+        }
+        if (requestId !== loadRequestIdRef.current) return;
 
+        const allWordsFlat = selectedSemesterIds.flatMap(id => vocabCacheRef.current.get(id) || []);
         const progressData = await fetchProgress(username, selectedSemesterIds);
-        const progressMap = new Map(progressData.map(p => [p.word_id, p]));
+        if (requestId !== loadRequestIdRef.current) return;
 
+        const progressMap = new Map(progressData.map(p => [p.word_id, p]));
         const wordsWithProgress: WordWithProgress[] = allWordsFlat.map(w => ({
           ...w,
           progress: progressMap.get(w.id),
@@ -676,13 +692,13 @@ export function VocabAppContent() {
       } catch (error) {
         console.error('Load words error:', error);
       } finally {
-        setIsLoading(false);
+        if (requestId === loadRequestIdRef.current) {
+          setIsLoading(false);
+        }
       }
-    }
+    }, missingIds.length > 0 ? 250 : 120);
 
-    if (isLoggedIn && username) {
-      loadWords();
-    }
+    return () => clearTimeout(timer);
   }, [isLoggedIn, username, selectedSemesterIds]);
 
   // 保存学期选择
@@ -1487,11 +1503,11 @@ export function VocabAppContent() {
   if (currentView === 'setup') {
     return (
       <div className="min-h-screen p-3" style={{ background: 'linear-gradient(to bottom, #EEF2FF, #fff)' }}>
-        <div className="max-w-lg mx-auto space-y-3">
+        <div className="max-w-lg mx-auto space-y-2">
           {/* Header with user info */}
-          <div className="text-center py-3">
-            <h1 className="text-2xl font-bold text-indigo-600">📚 中考词汇通</h1>
-            <div className="flex items-center justify-center gap-2 mt-1">
+          <div className="text-center py-1.5">
+            <h1 className="text-xl font-bold text-indigo-600">📚 中考词汇通</h1>
+            <div className="flex items-center justify-center gap-2 mt-0.5">
               <span className="text-indigo-400 text-xs">
                 {isAnonymous ? '访客模式（进度随设备保存，登录后可保留）' : `用户：${displayName(username)}`}
               </span>
@@ -1514,49 +1530,56 @@ export function VocabAppContent() {
             </div>
           </div>
 
-          {/* Dashboard - 紧凑2x2网格 */}
-          {selectedSemesterIds.length > 0 && (
-            <div className="grid grid-cols-2 gap-2">
-              <div className="bg-white rounded-xl p-3 text-center shadow-sm border border-indigo-100">
-                <div className="text-2xl font-bold text-indigo-900">{stats.total}</div>
-                <div className="text-xs text-indigo-400">📚 总量</div>
-              </div>
-              <div className="bg-white rounded-xl p-3 text-center shadow-sm border border-indigo-100">
-                <div className="text-2xl font-bold text-green-500">{stats.learnedCount}</div>
-                <div className="text-xs text-indigo-400">📖 已学习</div>
-              </div>
-              <div className="bg-white rounded-xl p-3 text-center shadow-sm border border-indigo-100">
-                <div className="text-2xl font-bold text-amber-500">{stats.reviewCount}</div>
-                <div className="text-xs text-indigo-400">⏰ 待复习</div>
-              </div>
-              <div className="bg-white rounded-xl p-3 text-center shadow-sm border border-indigo-100">
-                <div className="text-2xl font-bold text-red-500">{stats.hardCount}</div>
-                <div className="text-xs text-indigo-400">💀 困难</div>
+          {/* Dashboard - 始终占位的紧凑 4 列单行统计条（消除 0↔1 选时的布局跳动） */}
+          <div className="grid grid-cols-4 gap-1.5">
+            <div className="bg-white rounded-xl py-1.5 px-1 text-center shadow-sm border border-indigo-100">
+              <div className="text-lg font-bold text-indigo-900 leading-tight tabular-nums">{stats.total}</div>
+              <div className="text-[10px] text-indigo-400">📚 总量</div>
+            </div>
+            <div className="bg-white rounded-xl py-1.5 px-1 text-center shadow-sm border border-indigo-100">
+              <div className="text-lg font-bold text-green-500 leading-tight tabular-nums">{stats.learnedCount}</div>
+              <div className="text-[10px] text-indigo-400">📖 已学</div>
+            </div>
+            <div className="bg-white rounded-xl py-1.5 px-1 text-center shadow-sm border border-indigo-100">
+              <div className="text-lg font-bold text-amber-500 leading-tight tabular-nums">{stats.reviewCount}</div>
+              <div className="text-[10px] text-indigo-400">⏰ 待复习</div>
+            </div>
+            <div className="bg-white rounded-xl py-1.5 px-1 text-center shadow-sm border border-indigo-100">
+              <div className="text-lg font-bold text-red-500 leading-tight tabular-nums">{stats.hardCount}</div>
+              <div className="text-[10px] text-indigo-400">💀 困难</div>
+            </div>
+          </div>
+
+          {/* Semester selection - 固定 3 列紧凑一屏展示，取消内部滚动与独立 loading 位移 */}
+          <div className="bg-white rounded-xl p-2.5 shadow-sm border border-indigo-100">
+            <div className="flex items-center justify-between mb-1.5 h-5">
+              <h2 className="font-semibold text-indigo-700 text-xs">
+                选择分类
+                <span className="ml-1.5 font-normal text-[11px] text-indigo-400">
+                  已选 {selectedSemesterIds.length}
+                </span>
+              </h2>
+              <div className="flex items-center gap-1.5 h-4 w-16 justify-end">
+                {isLoading && (
+                  <>
+                    <span className="animate-spin rounded-full h-3 w-3 border-b-2 border-indigo-500"></span>
+                    <span className="text-[10px] text-indigo-400">同步中</span>
+                  </>
+                )}
               </div>
             </div>
-          )}
-
-          {/* Loading indicator */}
-          {isLoading && (
-            <div className="text-center py-3 text-indigo-400">
-              <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-indigo-500 mx-auto"></div>
-              <p className="mt-1 text-xs">加载中...</p>
-            </div>
-          )}
-
-          {/* Semester selection - 紧凑2列网格 */}
-          <div className="bg-white rounded-xl p-3 shadow-sm border border-indigo-100">
-            <h2 className="font-semibold text-indigo-700 mb-2 text-sm">选择分类</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[320px] overflow-y-auto pr-1">
+            <div className="grid grid-cols-3 gap-1.5">
               {semesters.map(semester => {
                 const isSelected = selectedSemesterIds.includes(semester.id);
-                const wordCount = allWords.filter(w => w.semester_id === semester.id).length;
+                const cachedCount = vocabCacheRef.current.get(semester.id)?.length;
+                const liveCount = allWords.filter(w => w.semester_id === semester.id).length;
+                const wordCount = semester.word_count ?? cachedCount ?? liveCount;
                 const categoryStat = stats.categoryStats?.find(cs => cs.id === semester.id);
-                
+
                 return (
-                  <label 
+                  <label
                     key={semester.id}
-                    className={`flex flex-col items-center justify-center p-2 rounded-lg cursor-pointer transition-all ${
+                    className={`flex flex-col items-center justify-center h-[46px] px-1 rounded-lg cursor-pointer transition-colors ${
                       isSelected
                         ? 'bg-indigo-500 text-white shadow-sm'
                         : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
@@ -1568,18 +1591,13 @@ export function VocabAppContent() {
                       onChange={() => toggleSemester(semester.id)}
                       className="sr-only"
                     />
-                    <span className={`font-medium text-sm ${isSelected ? 'text-white' : ''}`}>
+                    <span className={`font-medium text-xs leading-tight truncate max-w-full ${isSelected ? 'text-white' : ''}`}>
                       {semester.name}
                     </span>
-                    {isSelected && wordCount > 0 && (
-                      <span className={`text-xs ${isSelected ? 'text-indigo-200' : 'text-indigo-400'}`}>
-                        {wordCount}词
-                        {categoryStat && categoryStat.learnedCount > 0 && ` · 已${categoryStat.learnedCount}`}
-                      </span>
-                    )}
-                    {!isSelected && (
-                      <span className="text-xs text-indigo-400">{wordCount}词</span>
-                    )}
+                    <span className={`text-[10px] leading-tight mt-0.5 tabular-nums truncate max-w-full ${isSelected ? 'text-indigo-100' : 'text-indigo-400'}`}>
+                      {wordCount}词
+                      {isSelected && categoryStat && categoryStat.learnedCount > 0 ? `·已${categoryStat.learnedCount}` : ''}
+                    </span>
                   </label>
                 );
               })}
@@ -1597,10 +1615,10 @@ export function VocabAppContent() {
             }}
             onSelectAll={() => setSelectedTiers(DEFAULT_SELECTED_TIERS)}
           />
-          {/* Settings - 紧凑两行 */}
-          <div className="grid grid-cols-2 gap-2">
+          {/* Settings - 紧凑一行 */}
+          <div className="grid grid-cols-2 gap-1.5">
             {/* Daily limit */}
-            <div className="bg-white rounded-xl p-3 shadow-sm border border-indigo-100">
+            <div className="bg-white rounded-xl px-2.5 py-2 shadow-sm border border-indigo-100">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-indigo-600">🎯 每日新词</span>
                 <input
@@ -1612,7 +1630,7 @@ export function VocabAppContent() {
                     setDailyLimit(v);
                     try { localStorage.setItem('vocab_daily_limit', String(v)); } catch {}
                   }}
-                  className="w-12 text-center border border-indigo-200 rounded py-1 text-sm text-indigo-700 focus:border-indigo-500"
+                  className="w-12 text-center border border-indigo-200 rounded py-0.5 text-sm text-indigo-700 focus:border-indigo-500"
                   min="0"
                   max="100"
                 />
@@ -1620,7 +1638,7 @@ export function VocabAppContent() {
             </div>
 
             {/* Session limit */}
-            <div className="bg-white rounded-xl p-3 shadow-sm border border-indigo-100">
+            <div className="bg-white rounded-xl px-2.5 py-2 shadow-sm border border-indigo-100">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-indigo-600">📦 复习上限</span>
                 <select
@@ -1630,7 +1648,7 @@ export function VocabAppContent() {
                     setSessionLimit(v);
                     try { localStorage.setItem('vocab_session_limit', String(v)); } catch {}
                   }}
-                  className="border border-indigo-200 rounded py-1 text-sm bg-white text-indigo-700 focus:border-indigo-500"
+                  className="border border-indigo-200 rounded py-0.5 text-sm bg-white text-indigo-700 focus:border-indigo-500"
                 >
                   <option value={10}>10</option>
                   <option value={20}>20</option>
@@ -1645,7 +1663,7 @@ export function VocabAppContent() {
           <button
             onClick={() => startSession('normal')}
             disabled={selectedSemesterIds.length === 0}
-            className={`w-full py-3 rounded-xl text-white font-semibold shadow-lg transition-all ${
+            className={`w-full py-2.5 rounded-xl text-white font-semibold shadow-lg transition-colors ${
               selectedSemesterIds.length > 0
                 ? 'bg-indigo-500 hover:bg-indigo-600 active:scale-[0.98] shadow-indigo-200'
                 : 'bg-gray-300 cursor-not-allowed'

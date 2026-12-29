@@ -8,6 +8,7 @@ export interface Semester {
   description: string | null;
   order: number;
   is_active: boolean;
+  word_count?: number;
   created_at: string;
 }
 

@@ -75,18 +75,25 @@ export function TierFilterBar({ words, selectedTiers, onToggle, onSelectAll }: T
   };
 
   return (
-    <div className="bg-white rounded-xl p-3 shadow-sm border border-indigo-100">
-      <div className="flex items-center justify-between mb-2">
-        <h2 className="font-semibold text-indigo-700 text-sm">考频范围</h2>
+    <div className="bg-white rounded-xl p-2.5 shadow-sm border border-indigo-100">
+      <div className="flex items-center justify-between mb-1.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <h2 className="font-semibold text-indigo-700 text-xs">考频范围</h2>
+          <span className="text-[10px] text-indigo-400 truncate">
+            {selectedTiers.length >= WORD_TIERS.length
+              ? '三档全选'
+              : `已选 ${selectedTiers.length} 档`}
+          </span>
+        </div>
         <button
           type="button"
           onClick={onSelectAll}
-          className="text-xs text-indigo-500 hover:text-indigo-700 underline-offset-2 hover:underline cursor-pointer"
+          className="text-[11px] text-indigo-500 hover:text-indigo-700 underline-offset-2 hover:underline cursor-pointer shrink-0"
         >
           全选
         </button>
       </div>
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-3 gap-1.5">
         {tiers.map(({ tier, cfg, total, learned }) => {
           const active = selectedTiers.includes(tier);
           const onlyOneLeft = selectedTiers.length === 1 && selectedTiers[0] === tier;
@@ -96,23 +103,18 @@ export function TierFilterBar({ words, selectedTiers, onToggle, onSelectAll }: T
               type="button"
               onClick={() => handleClick(tier)}
               title={onlyOneLeft ? '点击恢复全选三档' : `${cfg.label} · ${cfg.goalLabel}`}
-              className={`rounded-xl border px-2 py-2 text-left transition-all active:scale-[0.98] cursor-pointer ${
+              className={`rounded-lg border px-2 py-1.5 flex items-baseline justify-between gap-1 transition-colors active:scale-[0.98] cursor-pointer ${
                 active ? cfg.activeChipClass : 'bg-white border-indigo-200 text-indigo-500 hover:bg-indigo-50'
               }`}
             >
-              <div className={`text-xs font-medium ${active ? 'text-white' : 'text-indigo-600'}`}>{cfg.shortLabel}</div>
-              <div className={`text-[11px] mt-0.5 ${active ? 'text-white/80' : 'text-indigo-400'}`}>
+              <span className={`text-xs font-medium ${active ? 'text-white' : 'text-indigo-600'}`}>{cfg.shortLabel}</span>
+              <span className={`text-[10px] tabular-nums ${active ? 'text-white/85' : 'text-indigo-400'}`}>
                 {learned}/{total}
-              </div>
+              </span>
             </button>
           );
         })}
       </div>
-      <p className="mt-2 text-[11px] text-indigo-400">
-        {selectedTiers.length >= WORD_TIERS.length
-          ? '三档全选，学习范围覆盖全部词库'
-          : `已选 ${selectedTiers.length} 档 · 仅剩最后一档时点击可恢复全选`}
-      </p>
     </div>
   );
 }
