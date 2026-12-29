@@ -1730,27 +1730,27 @@ export function VocabAppContent() {
         style={{ background: 'linear-gradient(to bottom, #EEF2FF, #fff)' }}
       >
         {/* Header - 固定顶部 */}
-        <div className="absolute top-0 left-0 right-0 bg-white/90 backdrop-blur-sm px-4 py-2 flex items-center justify-between gap-2 shadow-sm z-40 border-b border-indigo-100 h-12">
+        <div className="absolute top-0 left-0 right-0 bg-white/90 backdrop-blur-sm px-3 py-2 flex items-center justify-between gap-2 shadow-sm z-40 border-b border-indigo-100 h-12">
           <button
             onClick={() => {
               if (confirm('确定退出学习？进度会自动保存。')) {
                 finishSession();
               }
             }}
-            className="text-indigo-400 p-2 -ml-2 cursor-pointer text-sm hover:text-indigo-600"
+            className="text-indigo-400 px-1.5 py-1 -ml-1 cursor-pointer text-xs hover:text-indigo-600 whitespace-nowrap shrink-0"
           >
             ✕ 退出
           </button>
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-xs text-indigo-500 font-medium whitespace-nowrap">
+          <div className="flex items-center gap-1.5 min-w-0 justify-center">
+            <span className="text-xs text-indigo-500 font-medium whitespace-nowrap shrink-0 tabular-nums">
               {sessionWords.filter(w => w.tempStep === 2).length}/{sessionWords.length}
             </span>
             <TierBadge tier={currentWord.tier} compact />
-            <span className="text-[11px] text-indigo-400 truncate max-w-[76px] sm:max-w-none">
+            <span className="text-[11px] text-indigo-400 whitespace-nowrap">
               {tierCfg.goalLabel}
             </span>
           </div>
-          <span className={`text-xs ${unsavedCount > 0 ? 'text-amber-500' : 'text-green-500'}`}>
+          <span className={`text-xs whitespace-nowrap shrink-0 ${unsavedCount > 0 ? 'text-amber-500' : 'text-green-500'}`}>
             {unsavedCount > 0 ? `+${unsavedCount}` : '✓'}
           </span>
         </div>
