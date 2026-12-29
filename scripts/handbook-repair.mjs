@@ -164,7 +164,7 @@ async function stepHeads() {
 function fixMeaning(m) {
   let s = String(m || '');
   const orig = s;
-  s = s.replace(/——[^;]*$/, ''); // 对话残句
+  s = s.replace(/——[^;；]*/g, ''); // 对话残句（支持出现在中间，如 dress/book 后面还有 ;v.）
   const parts = s.split(/;\s*/);
   if (parts.length >= 2 && parts.length % 2 === 0) { // 跨页重复：后半与前半完全相同
     const h = parts.length / 2;
@@ -240,7 +240,7 @@ async function stepS13() {
   for (const r of s13) { const k = nk(r.word); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
   const dups = [...groups.values()].filter((g) => g.length > 1);
   console.log(`sid13 rows ${s13.length} | dup groups ${dups.length}`);
-  const toMid = s13.filter((r) => r.tier === 'high' && /sb\.|sth\.|\.\.\.|…|[()]/.test(r.word));
+  const toMid = s13.filter((r) => r.tier === 'high' && /\bsb\.?|\bsth\.?|\.\.\.|…|[()\/]/.test(r.word));
   console.log(`template phrases still high: ${toMid.length}`);
   const ellipsis = s13.filter((r) => r.word.includes('…'));
   console.log(`ellipsis … → ...: ${ellipsis.length}`);
@@ -394,7 +394,74 @@ async function stepFill() {
   console.log(`PUT ok ${changes.length}`);
 }
 
-const STEPS = { wf: stepWf, heads: stepHeads, meanings: stepMeanings, col: stepCol, s13: stepS13, tiers: stepTiers, unit4: stepUnit4, lowers: stepLowers, notes: stepNotes, exnl: stepExnl, fill: stepFill };
+// 救回被误降为 low 的基础词：
+//   1) 第一单元 0 星词中：兼类词（POS_RE 漏判）、带 grammar_hint 变形提示、核心非名词（v/adj/adv/prep/conj/pron）、课标三级(▶)非专名常见词 → mid（极少数不规则核心动词 → high）
+//   2) sid6–10 手册外降档中实际命中 unit1 phrases_raw 的常用短语 + after school / on one's way to → mid
+const POS_FIXED_RE = /(?:^|[\s;；&/])(n|v|vt|vi|adj|adv|prep|conj|pron|num|art|int|abbr|aux)\./gi;
+const CORE_NON_NOUN = new Set(['v', 'adj', 'adv', 'prep', 'conj', 'pron', 'aux', 'num']);
+const IRREG_HIGH_RESCUE = new Set(['burn', 'dig', 'spread', 'wrong', 'fresh', 'rich', 'fix', 'advise', 'remind']);
+const PHRASE_RESCUE_EXTRA = new Set(['after school', "on one's way to", 'time for bed']);
+
+async function stepPromoteBasic() {
+  const rows = await fetchAll();
+  const master = loadMaster();
+  const u1Phrases = new Set();
+  for (const e of master.values()) {
+    if (e.source_unit !== 'unit1_words') continue;
+    for (const p of (e.phrases_raw || [])) {
+      const pe = String(p?.en || '').trim().toLowerCase();
+      if (pe) u1Phrases.add(pe);
+    }
+  }
+  const toHigh = [];
+  const toMid = [];
+  const reasons = {};
+  const addReason = (k) => { reasons[k] = (reasons[k] || 0) + 1; };
+
+  for (const r of rows) {
+    if (r.tier !== 'low' || r.sid === 16 || r.sid === 13) continue;
+    const wl = String(r.word || '').trim().toLowerCase();
+    const e = master.get(wl);
+    if (e && e.source_unit === 'unit1_words') {
+      const m = String(r.meaning || '');
+      const posSet = new Set();
+      for (const mm of m.matchAll(POS_FIXED_RE)) {
+        const t = mm[1].toLowerCase();
+        posSet.add(t === 'vt' || t === 'vi' ? 'v' : t);
+      }
+      const isMulti = posSet.size >= 2;
+      const hasHint = Boolean(e.grammar_hint && String(e.grammar_hint).trim());
+      const isNonNoun = [...posSet].some((p) => CORE_NON_NOUN.has(p));
+      const isProper = /^[A-Z]/.test(String(r.word || '').trim());
+      const isL3Common = Boolean(e.is_l3) && !isProper;
+
+      if (IRREG_HIGH_RESCUE.has(wl)) {
+        toHigh.push(r); addReason('irreg_or_core_high');
+      } else if (isMulti || hasHint || isNonNoun || isL3Common) {
+        toMid.push(r);
+        if (isMulti) addReason('multi_pos_fix');
+        else if (hasHint) addReason('grammar_hint');
+        else if (isNonNoun) addReason('core_non_noun');
+        else addReason('is_l3_common');
+      }
+    } else if (r.sid >= 6 && r.sid <= 10) {
+      const hitPhrase = u1Phrases.has(wl) || [...u1Phrases].some((ph) => ph.startsWith(wl + ' '));
+      if (hitPhrase || PHRASE_RESCUE_EXTRA.has(wl)) {
+        toMid.push(r);
+        addReason('phrase_rescue');
+      }
+    }
+  }
+
+  console.log(`promote-basic: → high ${toHigh.length} | → mid ${toMid.length} | reasons: ${JSON.stringify(reasons)}`);
+  console.log(`  high sample: ${toHigh.slice(0, 20).map((r) => `[${r.sid}]${r.word}`).join(', ')}`);
+  console.log(`  mid sample : ${toMid.slice(0, 30).map((r) => `[${r.sid}]${r.word}`).join(', ')}`);
+  if (DRY) return console.log('DRY RUN — nothing written');
+  if (toHigh.length) console.log('PATCH high:', await patchTier(toHigh.map((r) => r.id), 'high'));
+  if (toMid.length) console.log('PATCH mid :', await patchTier(toMid.map((r) => r.id), 'mid'));
+}
+
+const STEPS = { wf: stepWf, heads: stepHeads, meanings: stepMeanings, col: stepCol, s13: stepS13, tiers: stepTiers, unit4: stepUnit4, lowers: stepLowers, notes: stepNotes, exnl: stepExnl, fill: stepFill, 'promote-basic': stepPromoteBasic };
 const step = opt('step', '');
 if (!STEPS[step]) { console.error('unknown --step', step, 'available:', Object.keys(STEPS).join(',')); process.exit(2); }
 STEPS[step]().catch((e) => { console.error('FAILED:', e.message); process.exit(1); });

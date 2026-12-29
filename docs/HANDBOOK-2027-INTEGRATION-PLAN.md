@@ -346,3 +346,8 @@
 - 修快照脚本 `scripts/vocab-snapshot.mjs` 字段映射（`usage_note`/`exercises`），重拉无损快照 `snapshots/vocab-snapshot-pre-fix-20261229.json`。
 - 6 步修复全部落库：`wf` 248→0、`heads` 19→0（10 合并 + 17 重命名 + 拆分 everybody/everyone）、`meanings` 34→0（含 `can` 的 `《美>` 错引号）、`col` 59→0、`sid13` 重复 11→0 / 模板 high 62→0；`sid12` 小学 256→high；`unit4` 345→mid（保 61 具象名词 low）、`sid6 second`→high、`sid6–10` 手册外老词 365→low；`fill` 98 条补音标/例句、`exnl` 48 行折叠、`notes` 262 条按句末重建。
 - 修后快照 `tmp-handbook/verify-snapshot.json`：**4522 词 / 11 分类**；三档 high 2237 (49.5%) / mid 1256 (27.8%) / low 1029 (22.8%)；快照 `note` 非空 646 行（≥600）；老账号进度与修复前 100% 一致（admin 503 / laman 664 / afei 347 / xl 133）。
+
+### 2026-12-29 · 复验补漏与基础词 `low` 误伤救回
+- 修复 `handbook-repair.mjs`（`meanings` 移除正则末尾 `$` 清掉 `[6/12] dress` 与 `[12/14] book` 4 行对话残句；`s13` 补 `/` 与 `\bsb\b/\bsth\b` 将剩余 16 条带 `/` 模板词组降 `mid`；新增 `promote-basic` 步）与 `handbook-import-gen.mjs`（修正重复 `import`、`POS_RE` 兼容紧贴括号/`&`/汉字的多词性、`hasExtra` 纳入 `grammar_hint`），`handbook-verify.mjs` 同步加严 `——` 与 `/` 检查。
+- 线上执行结果：`meanings` 4→0、`s13` 带 `/` 模板 high 16→0、`promote-basic` 救回 298 行误降 `low` 的基础词（→ `high` 13：`wrong`/`burn`/`fresh`/`spread`/`remind`/`rich`/`advise`/`fix`/`dig`；→ `mid` 285：`phrase_rescue` 8、`grammar_hint` 37、`multi_pos_fix` 10、`core_non_noun` 74、`is_l3_common` 156）。
+- `node scripts/handbook-verify.mjs` **12/12 硬门槛全通过**；最新快照 `snapshots/vocab-snapshot-post-fix-20261229.json`：**4522 词 / 10 非空分类**（`sid 11` 仍 0 词）；三档 **`high` 2234 (49.4%) / `mid` 1557 (34.4%) / `low` 731 (16.2%)**；老账号进度 100% 无损（admin 503 / laman 664 / afei 347 / xl 133）。

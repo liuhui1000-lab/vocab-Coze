@@ -117,10 +117,13 @@ function pickExample(e) {
 }
 
 // ---------- 2. §2.2 三档分级 ----------
-const POS_RE = /\b(n|v|adj|adv|prep|conj|pron|num|art|int|abbr|aux)\.\s/g;
+const POS_RE = /(?:^|[\s;；&/])(n|v|vt|vi|adj|adv|prep|conj|pron|num|art|int|abbr|aux)\./gi;
 function countPos(s) {
   const hits = new Set();
-  for (const m of String(s || '').matchAll(POS_RE)) hits.add(m[1]);
+  for (const m of String(s || '').matchAll(POS_RE)) {
+    const t = m[1].toLowerCase();
+    hits.add(t === 'vt' || t === 'vi' ? 'v' : t);
+  }
   return hits.size;
 }
 
@@ -137,8 +140,9 @@ function tierOf(e, modeB) {
   if (e.tier_locked && e.manual_tier) return e.manual_tier;
   const u1 = e.source_unit === 'unit1_words';
   const multiPos = countPos(e.pos_meanings) >= 2;
+  const hasHint = Boolean(e.grammar_hint && String(e.grammar_hint).trim());
   const hasExtra = (e.forms_raw || []).length > 0 || (e.phrases_raw || []).length > 0
-    || (e.synonyms || []).length > 0 || (e.antonyms || []).length > 0 || multiPos;
+    || (e.synonyms || []).length > 0 || (e.antonyms || []).length > 0 || multiPos || hasHint;
   if (u1) {
     if (modeB) {
       const highB = e.stars >= 2 || e.has_tip || (e.stars === 1 && ((e.phrases_raw || []).length > 0 || e.is_l3));
@@ -192,7 +196,6 @@ function buildCol(e) {
 
 // ---------- 4. wf 合并（grammar_hint + 词形拓展） ----------
 // 2026-12-29：解析逻辑移到 handbook-wf.mjs（旧版按首个空格切分，会把音标/括号切进词形）
-import { buildWf } from './handbook-wf.mjs';
 import { buildWf, buildNote } from './handbook-wf.mjs';
 
 // ---------- 6. 四路落位 ----------

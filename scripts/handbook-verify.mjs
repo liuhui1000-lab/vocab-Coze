@@ -7,12 +7,12 @@ const SIDS = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 const arr = (v) => Array.isArray(v) ? v : (v == null ? [] : [v]);
 const wfRe = /[()\/?]/;
 const tplRe = /sb\.|sth\.|\.\.\.|…|[()=\/]/;
-const s13TplRe = /sb\.|sth\.|\.\.\.|…|[()]/; // 与 stepS13 / 审计门槛同口径
+const s13TplRe = /\bsb\.?|\bsth\.?|\.\.\.|…|[()\/]/; // 与 stepS13 / 审计门槛同口径（含 / 备选模板）
 // 审计报告列出的 34 行损坏释义特征片段
 const BAD_MEANING = [
   'tel/;', 'ws:k?n/;', 'rer?n/;', 'get/(forgot', 'storikl/;', 'hostess /h?ust?s/',
   'ev?(r)/;', '(had /h?d/', 'getf/;', 'giv/v.', 'ma:st?(r)/;', 'lau/;', 'bear /be?(r)/',
-  '美>liter', '美>gray', '美>analyze', '或spilled /spild,', '美>jewelery', '美>Ms.', '《美>',
+  '美>liter', '美>gray', '美>analyze', '或spilled /spild,', '美>jewelery', '美>Ms.', '《美>', '——',
 ];
 const OLD_ACCOUNTS = { admin: [503, 503, 6], laman: [664, 664, 543], afei: [347, 347, 10], xl: [133, 133, 0] };
 
