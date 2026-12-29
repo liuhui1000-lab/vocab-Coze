@@ -1,0 +1,452 @@
+[
+  {
+    "id": 705,
+    "sid": 7,
+    "word": "above",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "The temperature stayed ______ freezing all night, so the lake did not turn to ice.",
+        "cn": "整晚气温都保持在冰点以上，所以湖面没有结冰。",
+        "answer": "above",
+        "distractors": ["on", "over", "under"],
+        "explanation": "above 表示在某一标准/刻度（如温度、海拔）之上；on 表示表面接触；over 多指正上方覆盖或跨越。"
+      }
+    ]
+  },
+  {
+    "id": 1,
+    "sid": 6,
+    "word": "after",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "He left Shanghai for Beijing ______ the meeting ended yesterday.",
+        "cn": "昨天会议结束后，他离开上海去了北京。",
+        "answer": "after",
+        "distractors": ["in", "since", "until"],
+        "explanation": "after 接过去时间点或过去时态从句，表示「在……之后」；in + 时间段常用于一般将来时。"
+      }
+    ]
+  },
+  {
+    "id": 300,
+    "sid": 6,
+    "word": "alive",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "Though the dog was badly hurt, the doctors tried their best to keep it ______.",
+        "cn": "尽管这只狗伤得很重，医生们还是尽最大努力让它活着。",
+        "answer": "alive",
+        "distractors": ["living", "lively", "live"],
+        "explanation": "keep + 宾语 + alive（作宾补/表语，不放名词前）；living 多作定语修饰名词；lively 意为「活泼的」。"
+      }
+    ]
+  },
+  {
+    "id": 3471,
+    "sid": 14,
+    "word": "alone",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "She lives ______ in a big house, but she never feels lonely because of her friends.",
+        "cn": "她一个人住在一栋大房子里，但因为有朋友，她从不感到孤独。",
+        "answer": "alone",
+        "distractors": ["lonely", "along", "only"],
+        "explanation": "alone 强调客观上「独自、单独」；lonely 强调主观心理上「孤独、寂寞」。"
+      }
+    ]
+  },
+  {
+    "id": 430,
+    "sid": 6,
+    "word": "already",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "I have ______ finished reading the novel, so you can take it now.",
+        "cn": "我已经读完这本小说了，所以你现在可以拿去。",
+        "answer": "already",
+        "distractors": ["yet", "ever", "still"],
+        "explanation": "already 用于肯定句中表示「已经」；yet 用于否定句或疑问句句末。"
+      }
+    ]
+  },
+  {
+    "id": 516,
+    "sid": 6,
+    "word": "altogether",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "There are forty-five students in our class ______, twenty-three boys and twenty-two girls.",
+        "cn": "我们班总共有四十五名学生，二十三名男生，二十二名女生。",
+        "answer": "altogether",
+        "distractors": ["all together", "almost", "always"],
+        "explanation": "altogether 意为「总共、合计」（= in all）；all together 意为「一起、同时」。"
+      }
+    ]
+  },
+  {
+    "id": 902,
+    "sid": 7,
+    "word": "among",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "The teacher sat ______ all thirty students and listened to their stories.",
+        "cn": "老师坐在全部三十名学生中间，听他们讲故事。",
+        "answer": "among",
+        "distractors": ["between", "during", "across"],
+        "explanation": "among 用于三者或三者以上之间；between 一般用于两者之间。"
+      }
+    ]
+  },
+  {
+    "id": 3871,
+    "sid": 15,
+    "word": "amount",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "A large ______ of water is wasted every day in this old building.",
+        "cn": "这栋老楼每天浪费大量的水。",
+        "answer": "amount",
+        "distractors": ["number", "couple", "pair"],
+        "explanation": "a large amount of 修饰不可数名词（water）；a large number of 修饰可数名词复数。"
+      }
+    ]
+  },
+  {
+    "id": 97,
+    "sid": 6,
+    "word": "another",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "This pair of shoes is too small. Could you please show me ______ pair?",
+        "cn": "这双鞋太小了。能再给我拿另一双看看吗？",
+        "answer": "another",
+        "distractors": ["the other", "others", "the others"],
+        "explanation": "another 指三者或以上不确定范围内的「又一、另一」；the other 指两者中的另一个。"
+      }
+    ]
+  },
+  {
+    "id": 3873,
+    "sid": 15,
+    "word": "any",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "There isn't ______ milk left in the fridge. Let's buy some.",
+        "cn": "冰箱里一点牛奶也没剩了。我们去买一些吧。",
+        "answer": "any",
+        "distractors": ["some", "many", "few"],
+        "explanation": "否定句中表示「一些」常用 any；some 多用于肯定句及表请求、建议的疑问句。"
+      }
+    ]
+  },
+  {
+    "id": 916,
+    "sid": 7,
+    "word": "avoid",
+    "exercises": [
+      {
+        "type": "transform",
+        "sentence": "To stay safe, we should avoid ______ alone at night.",
+        "cn": "为了安全，我们应该避免晚上独自步行。",
+        "prompt": "walk",
+        "answer": "walking",
+        "explanation": "avoid 后面接动名词（doing），固定搭配 avoid doing sth."
+      }
+    ]
+  },
+  {
+    "id": 3168,
+    "sid": 14,
+    "word": "beat",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "Our school football team ______ Class Two by 3-1 in the final match.",
+        "cn": "我们校足球队在决赛中以 3 比 1 击败了二班。",
+        "answer": "beat",
+        "distractors": ["won", "hit", "lost"],
+        "explanation": "beat 后接比赛对手（人或队）；win 后接比赛、奖项或名次。"
+      }
+    ]
+  },
+  {
+    "id": 246,
+    "sid": 6,
+    "word": "because",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "We stayed at home yesterday ______ it rained heavily all afternoon.",
+        "cn": "昨天我们待在家里，因为整个下午雨下得很大。",
+        "answer": "because",
+        "distractors": ["because of", "so", "although"],
+        "explanation": "because 后接完整句子；because of 后接名词、代词或动名词。"
+      }
+    ]
+  },
+  {
+    "id": 1614,
+    "sid": 9,
+    "word": "below",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "In winter, the temperature often drops ______ zero in Harbin.",
+        "cn": "冬天哈尔滨的气温经常降到零度以下。",
+        "answer": "below",
+        "distractors": ["under", "behind", "between"],
+        "explanation": "below 表示低于某一标准/刻度（如温度、海平面），与 above 相对；under 多指正下方。"
+      }
+    ]
+  },
+  {
+    "id": 1145,
+    "sid": 8,
+    "word": "boring",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "The film was so ______ that half of the audience fell asleep.",
+        "cn": "这部电影太无聊了，一半的观众都睡着了。",
+        "answer": "boring",
+        "distractors": ["bored", "tired", "interested"],
+        "explanation": "boring（-ing）形容事物「令人乏味的」；bored（-ed）形容人的感受「感到无聊的」。"
+      }
+    ]
+  },
+  {
+    "id": 1284,
+    "sid": 8,
+    "word": "borrow",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "May I ______ your English dictionary for a moment? I left mine at home.",
+        "cn": "我可以借用一下你的英语词典吗？我把我的忘在家里了。",
+        "answer": "borrow",
+        "distractors": ["lend", "keep", "return"],
+        "explanation": "borrow 表示主语「借入」；lend 表示「借出」；keep 用于表示「借多长时间」（延续性）。"
+      }
+    ]
+  },
+  {
+    "id": 5955,
+    "sid": 15,
+    "word": "but",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "She worked very hard, ______ she still failed the driving test.",
+        "cn": "她非常努力，但她还是没通过驾照考试。",
+        "answer": "but",
+        "distractors": ["however", "so", "or"],
+        "explanation": "but 是并列连词，连接两个分句且其后不加逗号；however 是副词，前后通常需要逗号隔开。"
+      }
+    ]
+  },
+  {
+    "id": 186,
+    "sid": 6,
+    "word": "clothes",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "My mother bought some warm ______ for me before winter came.",
+        "cn": "冬天来临前，妈妈给我买了一些暖和的衣服。",
+        "answer": "clothes",
+        "distractors": ["cloth", "cloths", "cotton"],
+        "explanation": "clothes 指具体的「衣服」，只有复数形式；cloth 指「布料」。"
+      }
+    ]
+  },
+  {
+    "id": 5985,
+    "sid": 15,
+    "word": "deny",
+    "exercises": [
+      {
+        "type": "transform",
+        "sentence": "The boy denied ______ the classroom window.",
+        "cn": "那个男孩否认打碎了教室的窗户。",
+        "prompt": "break",
+        "answer": "breaking",
+        "explanation": "deny 后面接动名词（doing），表示「否认做过某事」。"
+      }
+    ]
+  },
+  {
+    "id": 962,
+    "sid": 7,
+    "word": "everyday",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "Computers have become an important part of our ______ life.",
+        "cn": "电脑已经成为我们日常生活中重要的一部分。",
+        "answer": "everyday",
+        "distractors": ["every day", "everywhere", "everyone"],
+        "explanation": "everyday 是形容词，意为「日常的」，放在名词前作定语；every day 是时间状语「每天」。"
+      }
+    ]
+  },
+  {
+    "id": 254,
+    "sid": 6,
+    "word": "exciting",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "The basketball match we watched last night was really ______.",
+        "cn": "昨晚我们看的那场篮球赛真的很激动人心。",
+        "answer": "exciting",
+        "distractors": ["excited", "angry", "bored"],
+        "explanation": "exciting（-ing）修饰事物（match）；excited（-ed）修饰人的感受。"
+      }
+    ]
+  },
+  {
+    "id": 494,
+    "sid": 6,
+    "word": "finish",
+    "exercises": [
+      {
+        "type": "transform",
+        "sentence": "Have you finished ______ your English composition yet?",
+        "cn": "你的英语作文写完了吗？",
+        "prompt": "write",
+        "answer": "writing",
+        "explanation": "finish 后面必须接动名词（doing），固定搭配 finish doing sth."
+      }
+    ]
+  },
+  {
+    "id": 2783,
+    "sid": 13,
+    "word": "for example",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "You can do many things to protect the earth. ______, you can take the bus instead of driving.",
+        "cn": "你可以做很多事情来保护地球。例如，你可以乘公交车而不是开车。",
+        "answer": "For example",
+        "distractors": ["such as", "instead of", "because of"],
+        "explanation": "for example 后常用逗号并接完整句子；such as 后接名词/短语，不接句子。"
+      }
+    ]
+  },
+  {
+    "id": 260,
+    "sid": 6,
+    "word": "frightening",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "The thunderstorm last night was really ______.",
+        "cn": "昨晚的雷暴真的很吓人。",
+        "answer": "frightening",
+        "distractors": ["frightened", "relaxed", "pleased"],
+        "explanation": "frightening（-ing）表示事物「令人恐惧的」；frightened（-ed）表示人「感到害怕的」。"
+      }
+    ]
+  },
+  {
+    "id": 2696,
+    "sid": 13,
+    "word": "be made of",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "This desk ______ wood, so it looks very natural.",
+        "cn": "这张书桌是木头做的，所以看起来很自然。",
+        "answer": "is made of",
+        "distractors": ["is made from", "is made in", "is made by"],
+        "explanation": "be made of 表示从成品能直接看出原材料（如木头桌子）；be made from 表示看不出原材料（如纸张由木头制成）。"
+      }
+    ]
+  },
+  {
+    "id": 6505,
+    "sid": 13,
+    "word": "be used to",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "My grandfather ______ getting up early every morning.",
+        "cn": "我爷爷习惯了每天早上早起。",
+        "answer": "is used to",
+        "distractors": ["used to", "is used for", "uses to"],
+        "explanation": "be used to doing sth. 表示「习惯于做某事」；used to do sth. 表示「过去常常做某事」。"
+      }
+    ]
+  },
+  {
+    "id": 11,
+    "sid": 6,
+    "word": "family",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "My family ______ watching TV together in the living room now.",
+        "cn": "我的家人此刻正在客厅里一起看电视。",
+        "answer": "are",
+        "distractors": ["is", "was", "were"],
+        "explanation": "family 强调整体时谓语用单数；强调「家庭成员」（如一起看电视）且有 now 时谓语用复数 are。"
+      }
+    ]
+  },
+  {
+    "id": 197,
+    "sid": 6,
+    "word": "fish",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "Look! There are many colorful ______ swimming in the pond.",
+        "cn": "看！池塘里有很多五颜六色的鱼在游动。",
+        "answer": "fish",
+        "distractors": ["fishs", "fishing", "fished"],
+        "explanation": "fish 表示「鱼的条数」时单复数同形（many fish）；表示「鱼的种类」时复数才用 fishes。"
+      }
+    ]
+  },
+  {
+    "id": 6023,
+    "sid": 15,
+    "word": "have",
+    "exercises": [
+      {
+        "type": "transform",
+        "sentence": "The manager had the workers ______ all the machines again.",
+        "cn": "经理让工人们把所有机器又检查了一遍。",
+        "prompt": "check",
+        "answer": "check",
+        "explanation": "使役动词固定用法：have sb. do sth.（接省 to 的动词不定式）。"
+      }
+    ]
+  },
+  {
+    "id": 3325,
+    "sid": 14,
+    "word": "ability",
+    "exercises": [
+      {
+        "type": "context",
+        "sentence": "She has the ______ to solve difficult math problems quickly.",
+        "cn": "她有快速解决数学难题的能力。",
+        "answer": "ability",
+        "distractors": ["hobby", "habit", "reason"],
+        "explanation": "固定搭配 have the ability to do sth.，表示「有做某事的能力」。"
+      }
+    ]
+  }
+]

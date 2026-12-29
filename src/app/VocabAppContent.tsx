@@ -1398,6 +1398,29 @@ export function VocabAppContent() {
 
     nextCard(currentSessionWords, currentQueue);
   };
+
+  // 键盘回车快捷键：学习卡页或答对后，按 Enter 直接进入下一题 / 下一页（跳过 IME 组合输入与连按重复）
+  const handleNextRef = useRef(handleNext);
+  handleNextRef.current = handleNext;
+  useEffect(() => {
+    if (currentView !== 'study') return;
+    const canAdvanceByEnter = mode === 'learn' || Boolean(stepFeedback?.correct);
+    if (!canAdvanceByEnter) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.repeat || e.isComposing) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (tag === 'BUTTON' && !(target as HTMLButtonElement).disabled) return;
+      e.preventDefault();
+      handleNextRef.current();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentView, mode, stepFeedback?.correct]);
+
   const toggleSemester = (id: number) => {
     setSelectedSemesterIds(prev => 
       prev.includes(id) 
