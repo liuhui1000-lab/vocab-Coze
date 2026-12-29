@@ -6,6 +6,7 @@ import { buildSessionWord, getCurrentStudyMode, generateStepQuestion, advanceSes
 import { TierBadge, TierFilterBar } from '@/components/study/TierBadge';
 import { ContextQuizCard } from '@/components/study/ContextQuizCard';
 import { TransformCard, type StepFeedback } from '@/components/study/TransformCard';
+import { CorrectionDiff } from '@/components/study/CorrectionDiff';
 import { LearnCardExtras } from '@/components/study/LearnCardExtras';
 
 // API helper functions
@@ -320,6 +321,12 @@ export function VocabAppContent() {
   // 当前题目的统一载体（learn 模式为 null），取代原先分散的 options/showAnswer/spellResult
   const [currentQuestion, setCurrentQuestion] = useState<StepQuestion | null>(null);
   const [stepFeedback, setStepFeedback] = useState<StepFeedback | null>(null);
+  // 答错订正与防盲猜状态
+  const sessionWrongCountRef = useRef<Map<number, number>>(new Map());
+  const needsReviewSetRef = useRef<Set<number>>(new Set());
+  const [isForcedReview, setIsForcedReview] = useState(false);
+  const [wrongResolved, setWrongResolved] = useState(false);
+  const [wrongCooldownLeft, setWrongCooldownLeft] = useState(0);
   const [sessionType, setSessionType] = useState<'normal' | 'extra'>('normal');
   const [dailyLimit, setDailyLimit] = useState(20);
   const [sessionLimit, setSessionLimit] = useState(20);  // 单次复习上限
@@ -985,6 +992,13 @@ export function VocabAppContent() {
       setNewWordsInSession(prev => prev + newAllocatedCount);
     }
 
+    // 重置本轮答错次数与强制复盘队列
+    sessionWrongCountRef.current = new Map();
+    needsReviewSetRef.current = new Set();
+    setIsForcedReview(false);
+    setWrongResolved(false);
+    setWrongCooldownLeft(0);
+
     // SessionWord 的构造统一交给 tier-engine（studySteps / penaltyMode / penaltyTarget）
     const session: SessionWord[] = shuffleArray(selected).map(w => buildSessionWord(w, allWords));
 
@@ -1000,6 +1014,8 @@ export function VocabAppContent() {
   // tempStep: 0=未开始, 1=进行中, 1.5=已过首题, 2=完成
   const nextCard = (currentSessionWords: SessionWord[], currentQueue: SessionWord[]) => {
     setStepFeedback(null);
+    setWrongResolved(false);
+    setWrongCooldownLeft(0);
 
     const pending = currentQueue.filter(w => w.tempStep < 2);
 
@@ -1026,6 +1042,15 @@ export function VocabAppContent() {
     setCurrentWord(next);
     currentWordRef.current = next;
 
+    // 同一词本轮累计答错 >= 2 次：先插入一次「识记复盘页」，再继续测试
+    if (needsReviewSetRef.current.has(next.id)) {
+      setIsForcedReview(true);
+      setMode('learn');
+      setCurrentQuestion(null);
+      return;
+    }
+
+    setIsForcedReview(false);
     // 题型（learn/quiz/context_quiz/transform/spell，含惩罚模式题型）与题目
     const newMode = getCurrentStudyMode(next);
     setMode(newMode);
@@ -1034,13 +1059,33 @@ export function VocabAppContent() {
   // 统一作答处理：推进状态机 → 同步会话容器 → 播放发音 → 写库
   const handleStepAnswer = async (
     isCorrect: boolean,
-    meta: { correctAnswerText: string; selectedOption?: string; explanation?: string }
+    meta: { correctAnswerText: string; selectedOption?: string; userInput?: string; explanation?: string }
   ) => {
     const word = currentWordRef.current;
     if (!word) return;
 
     const res = advanceSessionWord(word, mode, isCorrect);
     const updated = res.updatedWord;
+
+    // 记录本轮该词答错次数，>= 2 次时排入下次出现前的识记复盘
+    let nextWrongCount = sessionWrongCountRef.current.get(word.id) ?? 0;
+    if (!isCorrect) {
+      nextWrongCount += 1;
+      sessionWrongCountRef.current.set(word.id, nextWrongCount);
+      if (nextWrongCount >= 2) {
+        needsReviewSetRef.current.add(word.id);
+      }
+      setWrongResolved(false);
+      if (mode === 'quiz' || mode === 'context_quiz') {
+        const hasRichExplanation = Boolean(meta.explanation?.trim() || word.usage_note?.trim());
+        setWrongCooldownLeft(hasRichExplanation ? 3 : 2);
+      } else {
+        setWrongCooldownLeft(0);
+      }
+    } else {
+      setWrongResolved(true);
+      setWrongCooldownLeft(0);
+    }
 
     // 同步 sessionWords / queue / currentWord 三处状态
     const applyUpdated = (list: SessionWord[]) =>
@@ -1069,7 +1114,9 @@ export function VocabAppContent() {
       stayOnSameWord: res.stayOnSameWord,
       correctAnswerText: meta.correctAnswerText,
       selectedOption: meta.selectedOption,
+      userInput: meta.userInput,
       explanation: meta.explanation,
+      sessionWrongCount: !isCorrect ? nextWrongCount : undefined,
     });
 
     // 仅在本轮题型全部完成（或惩罚达标）时写入服务端进度
@@ -1077,6 +1124,15 @@ export function VocabAppContent() {
       await updateWordState(updated, true, res.justFinishedPenalty);
     }
   };
+
+  // 选择题答错冷却倒计时
+  useEffect(() => {
+    if (wrongCooldownLeft <= 0) return;
+    const timer = window.setTimeout(() => {
+      setWrongCooldownLeft((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [wrongCooldownLeft]);
 
   // 释义选择题（中文选项）
   const handleQuizAnswer = async (answer: string) => {
@@ -1087,7 +1143,7 @@ export function VocabAppContent() {
     await handleStepAnswer(isCorrect, { correctAnswerText: correctAnswer, selectedOption: answer });
   };
 
-  // 语境选词填空（英文选项）
+  // 语境选词填空 / 语境辨义
   const handleContextAnswer = async (option: string) => {
     if (!currentWord || stepFeedback) return;
     const q = currentQuestion;
@@ -1100,13 +1156,22 @@ export function VocabAppContent() {
     });
   };
 
+  // 选择题答错后点击绿色正确项完成确认
+  const handleConfirmWrongChoice = () => {
+    if (wrongCooldownLeft > 0 || !stepFeedback || stepFeedback.correct) return;
+    setWrongResolved(true);
+    if (currentWordRef.current) {
+      playWord(currentWordRef.current.word);
+    }
+  };
+
   // 默写
   const handleSpellSubmit = async (input: string) => {
     if (!currentWord || stepFeedback) return;
     const q = currentQuestion;
     const answer = q && q.mode === 'spell' ? q.answer : currentWord.word;
     const isCorrect = checkSpellingAnswer(input, answer);
-    await handleStepAnswer(isCorrect, { correctAnswerText: answer });
+    await handleStepAnswer(isCorrect, { correctAnswerText: answer, userInput: input });
   };
 
   // 词形转换 / 搭配填空
@@ -1115,7 +1180,11 @@ export function VocabAppContent() {
     const q = currentQuestion;
     if (!q || q.mode !== 'transform') return;
     const isCorrect = checkSpellingAnswer(input, q.answer);
-    await handleStepAnswer(isCorrect, { correctAnswerText: q.answer, explanation: q.explanation });
+    await handleStepAnswer(isCorrect, {
+      correctAnswerText: q.answer,
+      userInput: input,
+      explanation: q.explanation,
+    });
   };
 
   // 底部「提交」按钮统一入口（默写 / 词形转换共用）
@@ -1352,10 +1421,19 @@ export function VocabAppContent() {
     const currentSessionWords = sessionWordsRef.current;
     const currentQueue = queueRef.current;
 
-    // 学习模式：推进到该词的下一个题型
+    // 学习模式：推进到该词的下一个题型（若是因连错触发的复盘，则不推进步序直接回到当前测试）
     if (mode === 'learn') {
       const word = currentWordRef.current;
       if (!word) return;
+
+      if (isForcedReview) {
+        needsReviewSetRef.current.delete(word.id);
+        setIsForcedReview(false);
+        const resumeMode = getCurrentStudyMode(word);
+        setMode(resumeMode);
+        setCurrentQuestion(generateStepQuestion(word, resumeMode, allWords));
+        return;
+      }
 
       const res = advanceSessionWord(word, 'learn', true);
       const updated = res.updatedWord;
@@ -1383,6 +1461,7 @@ export function VocabAppContent() {
     }
 
     if (!stepFeedback) return;
+    if (!stepFeedback.correct && !wrongResolved) return;
 
     // 惩罚模式连续答对但尚未达标：留在当前词继续作答
     if (stepFeedback.stayOnSameWord) {
@@ -1412,6 +1491,12 @@ export function VocabAppContent() {
   currentQuestionRef.current = currentQuestion;
   const stepFeedbackRef = useRef(stepFeedback);
   stepFeedbackRef.current = stepFeedback;
+  const wrongResolvedRef = useRef(wrongResolved);
+  wrongResolvedRef.current = wrongResolved;
+  const wrongCooldownLeftRef = useRef(wrongCooldownLeft);
+  wrongCooldownLeftRef.current = wrongCooldownLeft;
+  const handleConfirmWrongChoiceRef = useRef(handleConfirmWrongChoice);
+  handleConfirmWrongChoiceRef.current = handleConfirmWrongChoice;
 
   useEffect(() => {
     if (currentView !== 'study') return;
@@ -1425,26 +1510,31 @@ export function VocabAppContent() {
       const fb = stepFeedbackRef.current;
       const q = currentQuestionRef.current;
 
-      // 数字键 1–4：选择未作答的选择题选项
-      if (!fb && (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4')) {
+      // 数字键 1–4：未作答时选答案；选择题答错冷却结束后，按正确项数字键也可确认记住
+      if (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4') {
         if (q && (q.mode === 'quiz' || q.mode === 'context_quiz')) {
           const idx = Number(e.key) - 1;
           const opt = q.options[idx];
           if (opt !== undefined) {
-            e.preventDefault();
-            if (q.mode === 'quiz') {
-              handleQuizAnswerRef.current(opt);
-            } else {
-              handleContextAnswerRef.current(opt);
+            if (!fb) {
+              e.preventDefault();
+              if (q.mode === 'quiz') {
+                handleQuizAnswerRef.current(opt);
+              } else {
+                handleContextAnswerRef.current(opt);
+              }
+            } else if (!fb.correct && !wrongResolvedRef.current && wrongCooldownLeftRef.current === 0 && opt === q.correctAnswer) {
+              e.preventDefault();
+              handleConfirmWrongChoiceRef.current();
             }
           }
         }
         return;
       }
 
-      // 回车键：学习卡页或答对后进入下一题 / 下一页
+      // 回车键：学习卡页、答对后、或完成订正/确认后，进入下一题 / 下一页
       if (e.key === 'Enter') {
-        const canAdvanceByEnter = mode === 'learn' || Boolean(fb?.correct);
+        const canAdvanceByEnter = mode === 'learn' || Boolean(fb?.correct) || Boolean(fb && !fb.correct && wrongResolvedRef.current);
         if (!canAdvanceByEnter) return;
         if (tag === 'BUTTON' && !(target as HTMLButtonElement).disabled) return;
         e.preventDefault();
@@ -1877,7 +1967,12 @@ export function VocabAppContent() {
 
               {/* 学习模式：释义 + 例句 + 搭配/词形/辨析 */}
               {mode === 'learn' && (
-                <div className="mt-6 text-center">
+                <div className="mt-6 text-center w-full">
+                  {isForcedReview && (
+                    <div className="mb-3 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800 leading-relaxed text-left">
+                      💡 这个词本轮已答错 <strong>{sessionWrongCountRef.current.get(currentWord.id) ?? 2}</strong> 次，先仔细看一遍释义与用法，再重新测试（避免反复盲猜）。
+                    </div>
+                  )}
                   <div className="text-xl text-indigo-800">{currentWord.meaning}</div>
                   {currentWord.example_en && (
                     <div className="mt-4 p-3.5 bg-indigo-50 rounded-xl text-left w-full border border-indigo-100">
@@ -1900,11 +1995,16 @@ export function VocabAppContent() {
                       const optCorrect = opt === quizQuestion.correctAnswer;
                       const optSelected = stepFeedback?.selectedOption === opt;
 
+                      const needConfirmThis = answered && !stepFeedback!.correct && optCorrect && !wrongResolved;
+                      const canClickConfirm = needConfirmThis && wrongCooldownLeft === 0;
+
                       let cls = 'w-full p-4 text-left rounded-xl transition-all border-2 ';
                       if (!answered) {
                         cls += 'bg-indigo-50 border-transparent hover:bg-indigo-100 hover:border-indigo-300 text-indigo-900 cursor-pointer';
                       } else if (optCorrect) {
-                        cls += 'border-green-500 bg-green-50 text-green-800';
+                        cls += canClickConfirm
+                          ? 'border-green-500 bg-green-50 text-green-800 ring-2 ring-green-300 hover:bg-green-100 cursor-pointer'
+                          : 'border-green-500 bg-green-50 text-green-800';
                       } else if (optSelected) {
                         cls += 'border-red-500 bg-red-50 text-red-700';
                       } else {
@@ -1914,16 +2014,23 @@ export function VocabAppContent() {
                       return (
                         <button
                           key={idx}
-                          onClick={() => handleQuizAnswer(opt)}
-                          disabled={answered}
-                          className={`${cls} ${answered ? 'cursor-default' : ''} flex items-center gap-2`}
+                          onClick={() => {
+                            if (!answered) handleQuizAnswer(opt);
+                            else if (canClickConfirm) handleConfirmWrongChoice();
+                          }}
+                          disabled={answered && !canClickConfirm}
+                          className={`${cls} ${answered && !canClickConfirm ? 'cursor-default' : ''} flex items-center gap-2`}
                         >
                           <span className="hidden sm:inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-indigo-200 bg-white/80 text-[11px] font-medium text-indigo-400">
                             {idx + 1}
                           </span>
                           <span className="flex-1 min-w-0">
                             {opt}
-                            {answered && optCorrect && <span className="ml-2 text-green-600 text-xs">✓ 正确</span>}
+                            {answered && optCorrect && (
+                              <span className="ml-2 text-green-600 text-xs font-medium">
+                                {canClickConfirm ? '👆 点击确认记住' : '✓ 正确'}
+                              </span>
+                            )}
                             {answered && optSelected && !optCorrect && <span className="ml-2 text-red-500 text-xs">✗ 你的选择</span>}
                           </span>
                         </button>
@@ -1954,13 +2061,16 @@ export function VocabAppContent() {
                 </>
               )}
 
-              {/* 语境选词填空 */}
+              {/* 语境选词填空 / 语境辨义 */}
               {contextQuestion && (
                 <ContextQuizCard
                   question={contextQuestion}
                   selectedOption={stepFeedback?.selectedOption ?? null}
                   onSelect={handleContextAnswer}
                   word={currentWord}
+                  confirmUnlocked={wrongCooldownLeft === 0}
+                  wrongConfirmed={wrongResolved}
+                  onConfirmCorrect={handleConfirmWrongChoice}
                 />
               )}
 
@@ -1972,6 +2082,8 @@ export function VocabAppContent() {
                   onSubmit={handleTransformSubmit}
                   inputKey={`${currentWord.id}-${currentWord.stepIndex}-${currentWord.penaltyProgress}`}
                   word={currentWord}
+                  corrected={wrongResolved}
+                  onCorrected={() => setWrongResolved(true)}
                 />
               )}
 
@@ -2020,10 +2132,18 @@ export function VocabAppContent() {
                       />
 
                       {stepFeedback && !stepFeedback.correct && (
-                        <div className="text-center">
-                          <div className="text-red-500 font-medium text-lg error-shake">
+                        <div className="space-y-2.5">
+                          <div className="text-center text-red-500 font-medium text-lg error-shake">
                             ✗ 正确答案: {stepFeedback.correctAnswerText}
                           </div>
+                          <CorrectionDiff
+                            key={`spell-corr-${currentWord?.id}-${currentWord?.penaltyProgress || 0}`}
+                            inputId="spell-correction-input"
+                            userInput={stepFeedback.userInput ?? ''}
+                            correctAnswer={stepFeedback.correctAnswerText}
+                            corrected={wrongResolved}
+                            onCorrected={() => setWrongResolved(true)}
+                          />
                         </div>
                       )}
                       {stepFeedback && stepFeedback.correct && stepFeedback.completed && (
@@ -2033,6 +2153,15 @@ export function VocabAppContent() {
                       )}
                     </>
                   )}
+                </div>
+              )}
+
+              {/* 答错规则透明提示：第 1 次错时提前告知“再错 1 次将回到识记卡复盘”，不让孩子蒙在鼓里 */}
+              {stepFeedback && !stepFeedback.correct && mode !== 'learn' && (
+                <div className="w-full mt-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-1.5 text-[11px] text-amber-800 text-center">
+                  {(stepFeedback.sessionWrongCount ?? 1) === 1
+                    ? '💡 提示：这个词本轮再答错 1 次，下次将先回到「识记卡」帮你复习一遍。'
+                    : `💡 提示：这个词本轮已错 ${stepFeedback.sessionWrongCount} 次，下次出现前会先回到「识记卡」巩固。`}
                 </div>
               )}
             </div>
@@ -2051,7 +2180,7 @@ export function VocabAppContent() {
               onClick={handleNext}
               className="w-full py-3 bg-indigo-600 text-white rounded-xl font-semibold cursor-pointer hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-sm"
             >
-              记住了，去测试 →
+              {isForcedReview ? '看懂了，继续测试 →' : '记住了，去测试 →'}
             </button>
           )}
           {isInputMode && !stepFeedback && (
@@ -2062,24 +2191,38 @@ export function VocabAppContent() {
               提交
             </button>
           )}
-          {stepFeedback && mode !== 'learn' && (
-            <button
-              onClick={handleNext}
-              className={`w-full py-3 rounded-xl font-semibold cursor-pointer active:scale-[0.98] transition-all shadow-sm ${
-                stepFeedback.correct
-                  ? 'bg-green-500 text-white hover:bg-green-600'
-                  : 'bg-indigo-600 text-white hover:bg-indigo-700'
-              }`}
-            >
-              {stepFeedback.completed
+          {stepFeedback && mode !== 'learn' && (() => {
+            const locked = !stepFeedback.correct && !wrongResolved;
+            const isChoice = mode === 'quiz' || mode === 'context_quiz';
+            const label = locked
+              ? isChoice
+                ? wrongCooldownLeft > 0
+                  ? `请先看解析 (${wrongCooldownLeft}s)`
+                  : '请点击上方绿色正确项确认记住'
+                : '请先完成上方手打订正（禁粘贴）'
+              : stepFeedback.completed
                 ? '太棒了！已掌握'
                 : stepFeedback.needMore
                   ? `正确！还需 ${stepFeedback.needMore} 次巩固 →`
                   : stepFeedback.stayOnSameWord
                     ? '继续巩固 →'
-                    : '下一题 →'}
-            </button>
-          )}
+                    : '下一题 →';
+            return (
+              <button
+                onClick={handleNext}
+                disabled={locked}
+                className={`w-full py-3 rounded-xl font-semibold transition-all shadow-sm ${
+                  locked
+                    ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                    : stepFeedback.correct
+                      ? 'bg-green-500 text-white hover:bg-green-600 cursor-pointer active:scale-[0.98]'
+                      : 'bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer active:scale-[0.98]'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })()}
         </div>
       </div>
     );

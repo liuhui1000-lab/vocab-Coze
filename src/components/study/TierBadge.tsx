@@ -225,6 +225,13 @@ function TierGuideModal({ open, focusTier, onSelectTier, onClose }: TierGuideMod
             );
           })}
 
+          <div className="rounded-xl bg-indigo-50/70 border border-indigo-100 px-3 py-2 text-[11px] text-indigo-600 leading-relaxed space-y-1">
+            <div className="font-semibold text-indigo-700">📌 答错订正与防盲猜规则</div>
+            <div>• 默写 / 词形转换答错：须当场手打订正 1 遍（禁粘贴，不计入巩固次数）才能继续。</div>
+            <div>• 选择题答错：阅读解析 2–3 秒后，点击绿色正确项（或按对应数字键）确认记住。</div>
+            <div>• 同一单词本轮累计答错 ≥ 2 次：下次出现前会先回到「识记卡」帮你复习一遍，再重新测试。</div>
+          </div>
+
           <p className="text-[11px] text-indigo-400 leading-relaxed pt-0.5 pb-1">
             投放顺序：每轮学习严格按「高频 → 中频 → 低频」优先级抽取单词，并受每日新词上限与复习上限控制。
           </p>

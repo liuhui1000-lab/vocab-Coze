@@ -11,6 +11,11 @@ interface ContextQuizCardProps {
   selectedOption: string | null;
   onSelect: (option: string) => void;
   word: SessionWord;
+  /** 答错后阅读冷却是否结束（未结束时正确项不可点确认） */
+  confirmUnlocked?: boolean;
+  /** 答错后是否已点击绿色正确项完成确认 */
+  wrongConfirmed?: boolean;
+  onConfirmCorrect?: () => void;
 }
 
 function escapeRegExp(str: string): string {
@@ -22,7 +27,15 @@ function escapeRegExp(str: string): string {
  * - highlight_meaning（默认自动题）：完整英文句中高亮目标词/变形，4 个中文释义选项，零歧义
  * - cloze_word（白名单精编题）：英文句挖空 + 4 个英文词/短语选项
  */
-export function ContextQuizCard({ question, selectedOption, onSelect, word }: ContextQuizCardProps) {
+export function ContextQuizCard({
+  question,
+  selectedOption,
+  onSelect,
+  word,
+  confirmUnlocked = false,
+  wrongConfirmed = false,
+  onConfirmCorrect,
+}: ContextQuizCardProps) {
   const answered = selectedOption !== null;
   const isCorrect = answered && selectedOption === question.correctAnswer;
   const isHighlightMode = question.subType === 'highlight_meaning';
@@ -109,11 +122,17 @@ export function ContextQuizCard({ question, selectedOption, onSelect, word }: Co
           const optCorrect = opt === question.correctAnswer;
           const optSelected = selectedOption === opt;
 
+          const needConfirmThis =
+            answered && !isCorrect && optCorrect && !wrongConfirmed && Boolean(onConfirmCorrect);
+          const canClickConfirm = needConfirmThis && confirmUnlocked;
+
           let cls = 'w-full p-3 text-left rounded-xl border-2 transition-all ';
           if (!answered) {
             cls += 'bg-indigo-50 border-transparent hover:bg-indigo-100 hover:border-indigo-300 text-indigo-900 cursor-pointer';
           } else if (optCorrect) {
-            cls += 'border-green-500 bg-green-50 text-green-800';
+            cls += canClickConfirm
+              ? 'border-green-500 bg-green-50 text-green-800 ring-2 ring-green-300 hover:bg-green-100 cursor-pointer'
+              : 'border-green-500 bg-green-50 text-green-800';
           } else if (optSelected) {
             cls += 'border-red-500 bg-red-50 text-red-700';
           } else {
@@ -124,16 +143,23 @@ export function ContextQuizCard({ question, selectedOption, onSelect, word }: Co
             <button
               key={`${opt}-${idx}`}
               type="button"
-              disabled={answered}
-              onClick={() => onSelect(opt)}
-              className={`${cls} ${answered ? 'cursor-default' : ''} flex items-center gap-2`}
+              disabled={answered && !canClickConfirm}
+              onClick={() => {
+                if (!answered) onSelect(opt);
+                else if (canClickConfirm) onConfirmCorrect?.();
+              }}
+              className={`${cls} ${answered && !canClickConfirm ? 'cursor-default' : ''} flex items-center gap-2`}
             >
               <span className="hidden sm:inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-indigo-200 bg-white/80 text-[11px] font-medium text-indigo-400">
                 {idx + 1}
               </span>
               <span className="flex-1 min-w-0">
                 {opt}
-                {answered && optCorrect && <span className="ml-2 text-green-600 text-xs">✓ 正确</span>}
+                {answered && optCorrect && (
+                  <span className="ml-2 text-green-600 text-xs font-medium">
+                    {canClickConfirm ? '👆 点击确认记住' : '✓ 正确'}
+                  </span>
+                )}
                 {answered && optSelected && !optCorrect && <span className="ml-2 text-red-500 text-xs">✗ 你的选择</span>}
               </span>
             </button>

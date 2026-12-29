@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import type { SessionWord } from '@/lib/types';
 import type { TransformQuestion } from '@/lib/tier-engine';
 import { playWord } from '@/lib/vocab-utils';
+import { CorrectionDiff } from './CorrectionDiff';
 
 /**
  * 单题作答反馈的统一结构。
@@ -21,8 +22,12 @@ export interface StepFeedback {
   correctAnswerText: string;
   /** 用户选择的选项（选择题类） */
   selectedOption?: string;
+  /** 用户输入的文本（默写 / 词形转换类） */
+  userInput?: string;
   /** 解析说明 */
   explanation?: string;
+  /** 本轮该词已答错次数（用于透明规则提示） */
+  sessionWrongCount?: number;
 }
 
 interface TransformCardProps {
@@ -33,6 +38,9 @@ interface TransformCardProps {
   /** 用作 input 的 React key，作答后重置输入框 */
   inputKey: string;
   word: SessionWord;
+  /** 答错后是否已完成当场订正 */
+  corrected?: boolean;
+  onCorrected?: () => void;
 }
 
 /**
@@ -40,7 +48,15 @@ interface TransformCardProps {
  * 顶部用一枚彩色标签区分题型（🔄 词形转换 / 📌 高频搭配运用），
  * 下方是挖空句 + 提示胶囊 + 输入框；作答后展开标准答案与解析。
  */
-export function TransformCard({ question, feedback, onSubmit, inputKey, word }: TransformCardProps) {
+export function TransformCard({
+  question,
+  feedback,
+  onSubmit,
+  inputKey,
+  word,
+  corrected = true,
+  onCorrected,
+}: TransformCardProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const answered = feedback !== null;
   const isTransform = question.subType === 'transform';
@@ -141,6 +157,17 @@ export function TransformCard({ question, feedback, onSubmit, inputKey, word }: 
           <div className="text-center text-2xl p-4 border-2 border-green-500 bg-green-50 rounded-xl text-green-700 font-semibold">
             {feedback.correctAnswerText}
           </div>
+
+          {!feedback.correct && onCorrected && (
+            <CorrectionDiff
+              key={`corr-${inputKey}`}
+              inputId="transform-correction-input"
+              userInput={feedback.userInput ?? ''}
+              correctAnswer={feedback.correctAnswerText}
+              corrected={corrected}
+              onCorrected={onCorrected}
+            />
+          )}
 
           {question.cn && <div className="text-left text-indigo-500 text-sm">{question.cn}</div>}
 
