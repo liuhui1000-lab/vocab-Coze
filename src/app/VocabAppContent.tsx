@@ -2038,7 +2038,7 @@ export function VocabAppContent() {
                             {opt}
                             {answered && optCorrect && (
                               <span className="ml-2 text-green-600 text-xs font-medium">
-                                {canClickConfirm ? '👆 点击确认记住' : '✓ 正确'}
+                                {canClickConfirm ? '点我确认' : '✓'}
                               </span>
                             )}
                             {answered && optSelected && !optCorrect && <span className="ml-2 text-red-500 text-xs">✗ 你的选择</span>}
@@ -2049,19 +2049,17 @@ export function VocabAppContent() {
                   </div>
 
                   {stepFeedback && (
-                    <div className="mt-6 w-full">
-                      <div
-                        className={`text-xl font-medium mb-4 text-center ${
-                          stepFeedback.correct ? 'text-green-600 success-bounce' : 'text-red-500 error-shake'
-                        }`}
-                      >
-                        {stepFeedback.correct ? '✓ 正确！' : `✗ 正确答案: ${stepFeedback.correctAnswerText}`}
-                      </div>
+                    <div className="mt-4 w-full space-y-2.5">
+                      {stepFeedback.correct && (
+                        <div className="text-lg font-medium text-center text-green-600 success-bounce">
+                          ✓ 正确！
+                        </div>
+                      )}
                       {currentWord.example_en && (
-                        <div className="p-4 bg-indigo-50 rounded-xl text-left w-full border border-indigo-100">
-                          <div className="text-indigo-900">{currentWord.example_en}</div>
+                        <div className="p-3 bg-indigo-50 rounded-xl text-left w-full border border-indigo-100">
+                          <div className="text-indigo-900 text-sm leading-relaxed">{currentWord.example_en}</div>
                           {currentWord.example_cn && (
-                            <div className="text-indigo-500 text-sm mt-1">{currentWord.example_cn}</div>
+                            <div className="text-indigo-500 text-xs mt-1">{currentWord.example_cn}</div>
                           )}
                         </div>
                       )}
@@ -2110,6 +2108,15 @@ export function VocabAppContent() {
                         ✓ 正确！还需 {stepFeedback.needMore} 次巩固
                       </div>
                     </>
+                  ) : stepFeedback && !stepFeedback.correct ? (
+                    <CorrectionDiff
+                      key={`spell-corr-${currentWord?.id}-${currentWord?.penaltyProgress || 0}`}
+                      inputId="spell-correction-input"
+                      userInput={stepFeedback.userInput ?? ''}
+                      correctAnswer={stepFeedback.correctAnswerText}
+                      corrected={wrongResolved}
+                      onCorrected={() => setWrongResolved(true)}
+                    />
                   ) : (
                     <>
                       <input
@@ -2121,11 +2128,7 @@ export function VocabAppContent() {
                         autoCorrect="off"
                         spellCheck="false"
                         placeholder="输入单词"
-                        className={`w-full text-center text-2xl p-4 border-2 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
-                          stepFeedback && !stepFeedback.correct
-                            ? 'border-red-500 bg-red-50'
-                            : 'border-indigo-200'
-                        }`}
+                        className="w-full text-center text-2xl p-4 border-2 border-indigo-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all"
                         autoFocus
                         disabled={!!stepFeedback}
                         onFocus={() => {
@@ -2141,21 +2144,6 @@ export function VocabAppContent() {
                         }}
                       />
 
-                      {stepFeedback && !stepFeedback.correct && (
-                        <div className="space-y-2.5">
-                          <div className="text-center text-red-500 font-medium text-lg error-shake">
-                            ✗ 正确答案: {stepFeedback.correctAnswerText}
-                          </div>
-                          <CorrectionDiff
-                            key={`spell-corr-${currentWord?.id}-${currentWord?.penaltyProgress || 0}`}
-                            inputId="spell-correction-input"
-                            userInput={stepFeedback.userInput ?? ''}
-                            correctAnswer={stepFeedback.correctAnswerText}
-                            corrected={wrongResolved}
-                            onCorrected={() => setWrongResolved(true)}
-                          />
-                        </div>
-                      )}
                       {stepFeedback && stepFeedback.correct && stepFeedback.completed && (
                         <div className="text-center text-green-600 font-medium text-lg success-bounce">
                           ✓ 太棒了！已掌握
@@ -2165,26 +2153,30 @@ export function VocabAppContent() {
                   )}
                 </div>
               )}
-
-              {/* 答错规则透明提示：第 1 次错时提前告知“再错 1 次将回到识记卡复盘”，不让孩子蒙在鼓里 */}
-              {stepFeedback && !stepFeedback.correct && mode !== 'learn' && (
-                <div className="w-full mt-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-1.5 text-[11px] text-amber-800 text-center">
-                  {(stepFeedback.sessionWrongCount ?? 1) === 1
-                    ? '💡 提示：这个词本轮再答错 1 次，下次将先回到「识记卡」帮你复习一遍。'
-                    : `💡 提示：这个词本轮已错 ${stepFeedback.sessionWrongCount} 次，下次出现前会先回到「识记卡」巩固。`}
-                </div>
-              )}
             </div>
           </div>
         </div>
 
-        {/* Action button - 绝对定位在底部，键盘弹出时上移 */}
+        {/* Action button - 绝对定位在底部，键盘弹出时上移；答错警示条固定贴在按钮正上方 */}
         <div 
-          className="absolute left-0 right-0 bg-white/95 backdrop-blur-sm px-3 py-3 border-t border-indigo-100 shadow-lg transition-all duration-200 z-50"
+          className="absolute left-0 right-0 bg-white/95 backdrop-blur-sm px-3 py-2.5 border-t border-indigo-100 shadow-lg transition-all duration-200 z-50 space-y-2"
           style={{ 
             bottom: keyboardHeight > 0 ? `${keyboardHeight}px` : '0'
           }}
         >
+          {stepFeedback && !stepFeedback.correct && mode !== 'learn' && (
+            <div
+              className={`w-full rounded-lg px-3 py-1.5 text-xs font-semibold text-center ${
+                (stepFeedback.sessionWrongCount ?? 1) >= 2
+                  ? 'bg-rose-600 text-white shadow-sm'
+                  : 'bg-amber-100 border border-amber-400 text-amber-900'
+              }`}
+            >
+              {(stepFeedback.sessionWrongCount ?? 1) >= 2
+                ? `🚨 本轮已错 ${stepFeedback.sessionWrongCount} 次 · 下次先回识记卡复盘`
+                : '⚠️ 再错 1 次将退回识记卡重学'}
+            </div>
+          )}
           {mode === 'learn' && (
             <button
               onClick={handleNext}
@@ -2207,9 +2199,9 @@ export function VocabAppContent() {
             const label = locked
               ? isChoice
                 ? wrongCooldownLeft > 0
-                  ? `请先看解析 (${wrongCooldownLeft}s)`
-                  : '请点击上方绿色正确项确认记住'
-                : '请先完成上方手打订正（禁粘贴）'
+                  ? `看解析 (${wrongCooldownLeft}s)`
+                  : '点绿项确认'
+                : '先完成订正'
               : stepFeedback.completed
                 ? '太棒了！已掌握'
                 : stepFeedback.needMore

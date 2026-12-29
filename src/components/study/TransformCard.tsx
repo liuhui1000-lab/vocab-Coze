@@ -145,20 +145,16 @@ export function TransformCard({
         />
       ) : (
         <div className="space-y-3">
-          <div
-            className={`text-center font-medium text-lg ${
-              feedback.correct ? 'text-green-600 success-bounce' : 'text-red-500 error-shake'
-            }`}
-          >
-            {feedback.correct ? '✓ 正确！' : `✗ 正确答案：${feedback.correctAnswerText}`}
-          </div>
-
-          {/* 标准答案（作答后展示） */}
-          <div className="text-center text-2xl p-4 border-2 border-green-500 bg-green-50 rounded-xl text-green-700 font-semibold">
-            {feedback.correctAnswerText}
-          </div>
-
-          {!feedback.correct && onCorrected && (
+          {feedback.correct ? (
+            <>
+              <div className="text-center font-medium text-lg text-green-600 success-bounce">
+                ✓ 正确！
+              </div>
+              <div className="text-center text-2xl p-4 border-2 border-green-500 bg-green-50 rounded-xl text-green-700 font-semibold">
+                {feedback.correctAnswerText}
+              </div>
+            </>
+          ) : onCorrected ? (
             <CorrectionDiff
               key={`corr-${inputKey}`}
               inputId="transform-correction-input"
@@ -167,9 +163,13 @@ export function TransformCard({
               corrected={corrected}
               onCorrected={onCorrected}
             />
+          ) : (
+            <div className="text-center text-2xl p-4 border-2 border-green-500 bg-green-50 rounded-xl text-green-700 font-semibold">
+              {feedback.correctAnswerText}
+            </div>
           )}
 
-          {question.cn && <div className="text-left text-indigo-500 text-sm">{question.cn}</div>}
+          {question.cn && <div className="text-left text-indigo-500 text-xs">{question.cn}</div>}
 
           <div className="flex items-center justify-center gap-2">
             <button

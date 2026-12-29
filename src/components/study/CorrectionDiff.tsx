@@ -41,11 +41,10 @@ export function CorrectionDiff({
 
   return (
     <div className="w-full space-y-2.5">
-      {/* 逐字对比：仅在用户有输入时展示 */}
-      {typed.length > 0 && (
-        <div className="rounded-xl bg-red-50/70 border border-red-200 px-3 py-2 text-center">
-          <div className="text-[11px] text-red-500 mb-1">逐字对比（你的输入 vs 正确答案）</div>
-          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 font-mono text-base">
+      {/* 紧凑逐字对比（有输入时展示差异；无输入时直接展示正确答案） */}
+      {typed.length > 0 ? (
+        <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2.5 text-center">
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 font-mono text-lg">
             <span className="inline-flex items-center">
               {Array.from({ length: maxLen }).map((_, i) => {
                 const tc = typed[i];
@@ -66,7 +65,7 @@ export function CorrectionDiff({
                 );
               })}
             </span>
-            <span className="text-slate-400 text-xs">→</span>
+            <span className="text-slate-400 text-sm">→</span>
             <span className="inline-flex items-center">
               {Array.from({ length: expected.length }).map((_, i) => {
                 const tc = typed[i];
@@ -88,48 +87,47 @@ export function CorrectionDiff({
             </span>
           </div>
         </div>
+      ) : (
+        <div className="text-center text-2xl py-2.5 px-4 border-2 border-green-500 bg-green-50 rounded-xl text-green-700 font-semibold">
+          {expected}
+        </div>
       )}
 
-      {/* 禁粘贴手打订正框 */}
+      {/* 禁粘贴手打订正框（精简无冗余文案） */}
       {!corrected ? (
-        <div className={`space-y-1.5 ${shake ? 'error-shake' : ''}`}>
-          <div className="text-[11px] text-amber-700 text-center font-medium">
-            ✍️ 请照着正确答案手打订正 1 遍（禁粘贴，不计入巩固次数）
-          </div>
-          <div className="flex gap-2">
-            <input
-              id={inputId}
-              type="text"
-              value={val}
-              onChange={(e) => setVal(e.target.value)}
-              onPaste={(e) => e.preventDefault()}
-              onDrop={(e) => e.preventDefault()}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  handleSubmit(val);
-                }
-              }}
-              autoComplete="off"
-              autoCorrect="off"
-              spellCheck={false}
-              autoFocus
-              placeholder={`输入 "${expected}"`}
-              className="flex-1 text-center text-base p-2.5 border-2 border-amber-300 bg-amber-50/40 rounded-xl focus:border-amber-500 focus:ring-2 focus:ring-amber-200 outline-none text-indigo-900"
-            />
-            <button
-              type="button"
-              onClick={() => handleSubmit(val)}
-              className="px-4 py-2 rounded-xl bg-amber-500 text-white text-sm font-medium hover:bg-amber-600 cursor-pointer shrink-0"
-            >
-              订正
-            </button>
-          </div>
+        <div className={`flex gap-2 ${shake ? 'error-shake' : ''}`}>
+          <input
+            id={inputId}
+            type="text"
+            value={val}
+            onChange={(e) => setVal(e.target.value)}
+            onPaste={(e) => e.preventDefault()}
+            onDrop={(e) => e.preventDefault()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.stopPropagation();
+                handleSubmit(val);
+              }
+            }}
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            autoFocus
+            placeholder="手打订正"
+            className="flex-1 text-center text-lg p-2.5 border-2 border-amber-300 bg-amber-50/40 rounded-xl focus:border-amber-500 focus:ring-2 focus:ring-amber-200 outline-none text-indigo-900 placeholder:text-amber-400"
+          />
+          <button
+            type="button"
+            onClick={() => handleSubmit(val)}
+            className="px-4 py-2 rounded-xl bg-amber-500 text-white text-sm font-medium hover:bg-amber-600 cursor-pointer shrink-0"
+          >
+            订正
+          </button>
         </div>
       ) : (
-        <div className="text-center text-xs font-medium text-green-600 bg-green-50 border border-green-200 rounded-lg py-1.5">
-          ✓ 订正完成！回车或点下方按钮继续（待会仍需独立默写）
+        <div className="text-center text-xs font-semibold text-green-700 bg-green-50 border border-green-200 rounded-lg py-1.5">
+          ✓ 已订正
         </div>
       )}
     </div>

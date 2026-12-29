@@ -157,7 +157,7 @@ export function ContextQuizCard({
                 {opt}
                 {answered && optCorrect && (
                   <span className="ml-2 text-green-600 text-xs font-medium">
-                    {canClickConfirm ? '👆 点击确认记住' : '✓ 正确'}
+                    {canClickConfirm ? '点我确认' : '✓'}
                   </span>
                 )}
                 {answered && optSelected && !optCorrect && <span className="ml-2 text-red-500 text-xs">✗ 你的选择</span>}
@@ -167,16 +167,14 @@ export function ContextQuizCard({
         })}
       </div>
 
-      {/* 作答反馈 */}
+      {/* 作答反馈（答错时选项已标绿/红，不重复打印正确答案文字） */}
       {answered && (
         <div className="space-y-3">
-          <div
-            className={`text-center font-medium text-lg ${
-              isCorrect ? 'text-green-600 success-bounce' : 'text-red-500 error-shake'
-            }`}
-          >
-            {isCorrect ? '✓ 语境判断正确！' : `✗ 正确答案：${question.correctAnswer}`}
-          </div>
+          {isCorrect && (
+            <div className="text-center font-medium text-lg text-green-600 success-bounce">
+              ✓ 正确！
+            </div>
+          )}
 
           <div className="flex items-center justify-center gap-2">
             <button
