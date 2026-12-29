@@ -36,9 +36,9 @@ const TIER_GUIDE_DETAILS: Record<WordTier, TierGuideDetail> = {
   mid: {
     scope: '考纲无星词、课标三级 / 教学基本要求词汇等进阶词',
     goal: '能在句子语境中辨析词义并掌握常见词形转换；不要求死磕整词拼写默写。',
-    newFlow: '识记卡片 → 语境选词（或释义选择） → 词形转换（无词形题时改为释义选择 → 语境选词）',
-    reviewFlow: '语境选词（或释义选择） → 词形转换（视词条题目完备度自动组合）',
-    penalty: '须累计答对 2 次对应考核题型（词形转换 / 语境选词 / 释义选择）方可过关',
+    newFlow: '有词形题：识记卡片 → 语境辨义 → 词形转换；无词形题：识记卡片 → 语境辨义（精编辨析题为语境选词）',
+    reviewFlow: '语境辨义 / 语境选词（有词形题时加测词形转换）',
+    penalty: '须累计答对 2 次对应考核题型（词形转换 / 语境辨义 / 释义选择）方可过关',
     schedule: '新词首次间隔 3 天；按 SM-2 曲线安排复习巩固',
     cardClass: 'bg-amber-50/70 border-amber-200',
     accentText: 'text-amber-800',

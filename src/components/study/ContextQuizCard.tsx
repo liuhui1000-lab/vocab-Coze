@@ -13,42 +13,89 @@ interface ContextQuizCardProps {
   word: SessionWord;
 }
 
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /**
- * 语境选词填空卡：英文句子挖空 + 4 个英文选项。
- * 作答前选项可点；作答后锁定，正确项绿框绿底、误选项红框红底，句中空格回填答案。
+ * 语境辨析卡：
+ * - highlight_meaning（默认自动题）：完整英文句中高亮目标词/变形，4 个中文释义选项，零歧义
+ * - cloze_word（白名单精编题）：英文句挖空 + 4 个英文词/短语选项
  */
 export function ContextQuizCard({ question, selectedOption, onSelect, word }: ContextQuizCardProps) {
   const answered = selectedOption !== null;
   const isCorrect = answered && selectedOption === question.correctAnswer;
-  const parts = question.sentence.split('______');
+  const isHighlightMode = question.subType === 'highlight_meaning';
 
-  const slot = answered ? (
-    <span
-      className={`inline-block mx-1 px-1.5 rounded font-semibold ${
-        isCorrect ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
-      }`}
-    >
-      {question.fillDisplay}
-    </span>
-  ) : (
-    <span className="inline-block mx-1 min-w-[4.5rem] border-b-2 border-dashed border-indigo-300 align-middle" />
-  );
+  const renderSentence = () => {
+    if (isHighlightMode && question.highlightToken) {
+      const re = new RegExp(`(?<![A-Za-z])(${escapeRegExp(question.highlightToken)})(?![A-Za-z])`, 'gi');
+      const chunks = question.sentence.split(re);
+      const tokenLower = question.highlightToken.toLowerCase();
+      return chunks.map((chunk, i) => {
+        if (chunk.toLowerCase() === tokenLower) {
+          const highlightCls = answered
+            ? isCorrect
+              ? 'bg-green-100 text-green-800 ring-1 ring-green-300'
+              : 'bg-red-100 text-red-700 ring-1 ring-red-300'
+            : 'bg-amber-100 text-amber-900 ring-1 ring-amber-300';
+          return (
+            <span
+              key={`hl-${i}`}
+              className={`inline-block mx-0.5 px-1.5 rounded font-semibold ${highlightCls}`}
+            >
+              {chunk}
+            </span>
+          );
+        }
+        return <span key={`tx-${i}`}>{chunk}</span>;
+      });
+    }
+
+    const parts = question.sentence.split('______');
+    const slot = answered ? (
+      <span
+        className={`inline-block mx-1 px-1.5 rounded font-semibold ${
+          isCorrect ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
+        }`}
+      >
+        {question.fillDisplay}
+      </span>
+    ) : (
+      <span className="inline-block mx-1 min-w-[4.5rem] border-b-2 border-dashed border-indigo-300 align-middle" />
+    );
+
+    return parts.map((part, i) => (
+      <span key={`part-${i}`}>
+        {part}
+        {i < parts.length - 1 && slot}
+      </span>
+    ));
+  };
 
   return (
     <div className="w-full mt-4 space-y-3">
-      {/* 挖空句 */}
+      {/* 题型标签 */}
+      <div className="flex justify-center">
+        <span
+          className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium border ${
+            isHighlightMode
+              ? 'bg-amber-50 text-amber-700 border-amber-200'
+              : 'bg-indigo-50 text-indigo-700 border-indigo-100'
+          }`}
+        >
+          {isHighlightMode ? '📖 语境辨义' : '🧩 语境选词'}
+        </span>
+      </div>
+
+      {/* 例句 */}
       <div className="p-4 bg-indigo-50 rounded-xl text-left w-full border border-indigo-100">
-        <div className="text-indigo-900 leading-relaxed">
-          {parts.map((part, i) => (
-            <span key={`part-${i}`}>
-              {part}
-              {i < parts.length - 1 && slot}
-            </span>
-          ))}
-        </div>
+        <div className="text-indigo-900 leading-relaxed">{renderSentence()}</div>
         {!answered && question.isInflected && (
           <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-amber-100/80 px-2.5 py-0.5 text-[11px] font-medium text-amber-700">
-            提示：空格处为词形变化，请选择对应的单词原形
+            {isHighlightMode
+              ? `提示：高亮词为「${word.word}」的词形变化，请选择其正确词义`
+              : '提示：空格处为词形变化，请选择对应的单词原形'}
           </div>
         )}
         {answered && question.cn && (
@@ -56,7 +103,7 @@ export function ContextQuizCard({ question, selectedOption, onSelect, word }: Co
         )}
       </div>
 
-      {/* 英文选项 */}
+      {/* 选项 */}
       <div className="w-full space-y-2">
         {question.options.map((opt, idx) => {
           const optCorrect = opt === question.correctAnswer;

@@ -83,7 +83,7 @@ export function TransformCard({ question, feedback, onSubmit, inputKey, word }: 
         </span>
       </div>
 
-      {/* 挖空句 */}
+      {/* 挖空句（句中词形填空作答前展示中文句意，避免时态/单复数歧义） */}
       <div className="p-4 bg-indigo-50 rounded-xl text-left w-full border border-indigo-100">
         <div className="text-indigo-900 leading-relaxed">
           {parts.map((part, i) => (
@@ -95,6 +95,9 @@ export function TransformCard({ question, feedback, onSubmit, inputKey, word }: 
             </span>
           ))}
         </div>
+        {!answered && isTransform && question.cn && !question.sentence.startsWith('写出 ') && (
+          <div className="text-indigo-500 text-xs mt-2">句意提示：{question.cn}</div>
+        )}
       </div>
 
       {/* 提示胶囊 */}

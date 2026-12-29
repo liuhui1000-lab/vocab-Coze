@@ -163,7 +163,7 @@ test('mid 档：有 transform 但无可挖空例句时新词走 learn→quiz→t
   assert.deepEqual(plan.studySteps, ['learn', 'quiz', 'transform']);
 });
 
-test('mid 档：无 transform 但有例句时新词走 learn→quiz→context_quiz', () => {
+test('mid 档：无 transform 但有例句时新词走 learn→context_quiz', () => {
   const word = withProgress(
     mk(100, 'separate', 'v. 分开', {
       tier: 'mid',
@@ -173,7 +173,7 @@ test('mid 档：无 transform 但有例句时新词走 learn→quiz→context_qu
   );
   const plan = planWordStudySteps(word, true, POOL);
 
-  assert.deepEqual(plan.studySteps, ['learn', 'quiz', 'context_quiz']);
+  assert.deepEqual(plan.studySteps, ['learn', 'context_quiz']);
   assert.equal(plan.penaltyMode, 'context_quiz');
 });
 
@@ -237,27 +237,52 @@ test('extractPosTag：vt/vi 归一到 v，无词性返回 null', () => {
   assert.equal(extractPosTag(''), null);
 });
 
-test('自动挖空：Separate the white clothes. 且选项统一小写不泄句首大写', () => {
+test('未审核例句默认生成 highlight_meaning（句中高亮选中文）；白名单 exq 保留 cloze_word', () => {
   const cloze = tryClozeExample('Separate the white clothes.', 'separate');
   assert.ok(cloze);
   assert.equal(cloze.matchedToken, 'Separate');
   assert.equal(cloze.sentence, '______ the white clothes.');
   assert.equal(cloze.isInflected, false);
 
-  const q = buildContextQuestion(
-    mk(100, 'separate', 'v. 分开', { example_en: 'Separate the white clothes.' }),
+  // 未审核例句 -> highlight_meaning（选中文义，无挖空多解问题）
+  const qAuto = buildContextQuestion(
+    mk(100, 'separate', 'v. 分开', { example_en: 'Separate the white clothes. = Split them.' }),
     POOL
   );
-  assert.ok(q);
-  assert.equal(q.mode, 'context_quiz');
-  assert.equal(q.correctAnswer, 'separate');
-  assert.ok(q.options.includes('separate'), '选项应包含小写正确项 separate');
-  assert.ok(!q.options.includes('Separate'), '选项不得出现句首大写 Separate');
-  for (const opt of q.options) {
+  assert.ok(qAuto);
+  assert.equal(qAuto.mode, 'context_quiz');
+  assert.equal(qAuto.subType, 'highlight_meaning');
+  assert.equal(qAuto.correctAnswer, 'v. 分开');
+  assert.equal(qAuto.highlightToken, 'Separate');
+  assert.equal(qAuto.fillDisplay, 'Separate');
+  assert.equal(qAuto.sentence, 'Separate the white clothes.');
+  assert.ok(!qAuto.sentence.includes('='), '不应保留 = 后的改写句');
+  assert.ok(qAuto.options.includes('v. 分开'));
+  assert.equal(new Set(qAuto.options).size, qAuto.options.length);
+
+  // 精编白名单 exq[type='context'] -> cloze_word（挖空选英文，统一小写防泄密）
+  const qCurated = buildContextQuestion(
+    mk(100, 'separate', 'v. 分开', {
+      exercises: [
+        {
+          type: 'context',
+          sentence: '______ the white clothes from the dark ones.',
+          answer: 'Separate',
+          distractors: ['river', 'bright', 'quiet'],
+        },
+      ],
+    }),
+    POOL
+  );
+  assert.ok(qCurated);
+  assert.equal(qCurated.subType, 'cloze_word');
+  assert.equal(qCurated.correctAnswer, 'separate');
+  assert.ok(qCurated.options.includes('separate'), '选项应包含小写正确项 separate');
+  assert.ok(!qCurated.options.includes('Separate'), '选项不得出现句首大写 Separate');
+  for (const opt of qCurated.options) {
     assert.equal(opt, opt.toLowerCase(), `选项 ${opt} 不应泄露句首大写`);
   }
-  assert.ok(!q.sentence.includes('Separate'), '挖空后句子不得残留原词');
-  assert.equal(q.fillDisplay, 'Separate', '回填词保留原始大小写');
+  assert.equal(qCurated.fillDisplay, 'Separate', '回填词保留原始大小写');
 });
 
 test('自动挖空：The ship sank. + word_forms 生成 transform 题（prompt=sink, answer=sank）', () => {
@@ -316,7 +341,7 @@ test('同义改写句与重复出现目标词：截断 = 后句并全局挖空�
   assert.ok(!/christmas/i.test(multi.sentence), '重复出现的目标词必须全部挖空');
 });
 
-test('buildContextQuestion：句中命中变形词时标记 isInflected=true', () => {
+test('buildContextQuestion：句中命中变形词时标记 isInflected=true 且高亮变形词', () => {
   const word = mk(101, 'cycle', 'v. 骑自行车', {
     tier: 'mid',
     example_en: 'He always practises cycling with other cyclists.',
@@ -324,9 +349,62 @@ test('buildContextQuestion：句中命中变形词时标记 isInflected=true', (
   });
   const q = buildContextQuestion(word, POOL);
   assert.ok(q);
+  assert.equal(q.subType, 'highlight_meaning');
   assert.equal(q.isInflected, true);
-  assert.equal(q.correctAnswer, 'cycle');
+  assert.equal(q.correctAnswer, 'v. 骑自行车');
+  assert.equal(q.highlightToken, 'cycling');
   assert.equal(q.fillDisplay, 'cycling');
+});
+
+test('buildTransformQuestion：过滤非词形标签、标签中文化、避免同词族双挖空', () => {
+  // 非词形标签全部过滤，返回 null
+  const nonMorph = mk(201, 'favourite', 'adj. 最喜爱的', {
+    tier: 'mid',
+    word_forms: [
+      { form: 'favorite', label: '美式拼写' },
+      { form: 'fridge', label: '同义' },
+      { form: 'abbr', label: '全称' },
+    ],
+  });
+  assert.equal(buildTransformQuestion(nonMorph), null);
+
+  // 英文缩写标签中文化：past -> 过去式
+  const localized = mk(202, 'take', 'v. 拿走', {
+    tier: 'mid',
+    word_forms: [{ form: 'took', label: 'past' }],
+  });
+  const qLoc = buildTransformQuestion(localized);
+  assert.ok(qLoc);
+  assert.ok(qLoc.sentence.includes('【过去式】'), `预期中文化标签，实际：${qLoc.sentence}`);
+  assert.equal(qLoc.answer, 'took');
+
+  // 同词族双词（teacher + taught）不挖双空，优雅回落到单卡
+  const multi = mk(203, 'teach', 'v. 教', {
+    tier: 'mid',
+    example_en: 'Our teacher taught us English.',
+    word_forms: [
+      { form: 'teacher', label: 'n.' },
+      { form: 'taught', label: 'past' },
+    ],
+  });
+  const qMulti = buildTransformQuestion(multi);
+  assert.ok(qMulti);
+  assert.ok(qMulti.sentence.startsWith('写出 '), `预期回落单卡避免双挖空，实际：${qMulti.sentence}`);
+});
+
+test('pickMeaningDistractors / pickEnglishDistractors：排除近义词', () => {
+  const poolWithSyn = [
+    ...POOL,
+    mk(7, 'shut', 'v. 关闭'),
+  ];
+  const target = mk(102, 'close', 'v. 关上', {
+    tier: 'mid',
+    example_en: 'Please close the door.',
+    usage_note: 'close 表示关闭；近义: shut；反义: open',
+  });
+  const q = buildContextQuestion(target, poolWithSyn);
+  assert.ok(q);
+  assert.ok(!q.options.includes('v. 关闭'), '近义词 shut 的释义不应作为干扰项');
 });
 
 test('buildMeaningQuizQuestion：正确释义在选项中且干扰项互不重复', () => {
@@ -663,6 +741,7 @@ test('导出契约：StepQuestion 为四种题型的联合类型', () => {
   const quiz: QuizQuestion = { mode: 'quiz', options: ['a', 'b', 'c', 'd'], correctAnswer: 'a' };
   const ctx: ContextQuizQuestion = {
     mode: 'context_quiz',
+    subType: 'cloze_word',
     sentence: 'Separate the ______ clothes.',
     cn: null,
     options: ['white'],

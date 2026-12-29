@@ -18,12 +18,14 @@ export interface QuizQuestion {
 
 export interface ContextQuizQuestion {
   mode: 'context_quiz';
-  sentence: string;        // 含 ______ 挖空的英文句
-  cn: string | null;       // 句意翻译
-  options: string[];       // 4 个英文词/短语选项（统一词典形态，避免句首大写泄密）
+  subType: 'highlight_meaning' | 'cloze_word';
+  sentence: string;        // cloze_word: 含 ______ 挖空的英文句；highlight_meaning: 完整英文句
+  highlightToken?: string; // highlight_meaning: 句中需要高亮的目标词/变形
+  cn: string | null;       // 句意翻译（作答后展示）
+  options: string[];       // cloze_word: 4 个英文词/短语；highlight_meaning: 4 个中文释义
   correctAnswer: string;   // 匹配 options 中的正确项
-  fillDisplay: string;     // 作答后回填到空格里的精确形态（如句首大写或过去式）
-  isInflected?: boolean;   // 空格处是否为词形变化（提示学生选对应原形词）
+  fillDisplay: string;     // 作答后回填到空格/高亮区的精确形态
+  isInflected?: boolean;   // 目标词在句中是否为词形变化
   explanation?: string;
 }
 
@@ -100,6 +102,39 @@ export interface AutoClozeResult {
   matchedToken: string;
   matchedForm?: WordForm;
   isInflected: boolean;
+  /** 本次挖空涉及的去重小写词形数量（>1 表示同词族多词被挖空，不适合做词形转换题） */
+  distinctMatchCount?: number;
+}
+
+/** 仅保留真正的词形/词性变化标签，过滤拼写变体、同义词与缩写 */
+const NON_MORPH_WF_LABELS = new Set([
+  '美式拼写',
+  '英式拼写',
+  '同义',
+  '全称',
+  'abbr.',
+]);
+
+const WF_LABEL_CN_MAP: Record<string, string> = {
+  past: '过去式',
+  pp: '过去分词',
+  'pl.': '复数',
+  pl: '复数',
+  comp: '比较级',
+  sup: '最高级',
+  '3sg': '第三人称单数',
+  ing: '现在分词',
+};
+
+export function isMorphologicalWordForm(wf: WordForm): boolean {
+  const lbl = wf.label.trim();
+  if (!lbl) return false;
+  return !NON_MORPH_WF_LABELS.has(lbl);
+}
+
+export function formatWordFormLabel(label: string): string {
+  const trimmed = label.trim();
+  return WF_LABEL_CN_MAP[trimmed.toLowerCase()] ?? trimmed;
 }
 
 /**
@@ -145,10 +180,20 @@ export function tryClozeExample(
         `(?<![A-Za-z])(?:${uniqueSorted.map(escapeRegExp).join('|')})(?![A-Za-z])`,
         'gi'
       );
-      const sentence = sourceSentence.replace(globalRe, '______');
+      const distinctMatched = new Set<string>();
+      const sentence = sourceSentence.replace(globalRe, (tok) => {
+        distinctMatched.add(tok.toLowerCase());
+        return '______';
+      });
       const matchedForm = formMap.get(matchedToken.toLowerCase());
       const isInflected = matchedToken.toLowerCase() !== word.trim().toLowerCase();
-      return { sentence, matchedToken, matchedForm, isInflected };
+      return {
+        sentence,
+        matchedToken,
+        matchedForm,
+        isInflected,
+        distinctMatchCount: distinctMatched.size,
+      };
     }
   }
   return null;
@@ -161,7 +206,51 @@ function isProperNoun(word: string): boolean {
   return /^[A-Z]/.test(word.trim());
 }
 
-/** 挑选英文干扰项（优先同词性 + 同分类，保证不与正确答案冲突） */
+/** 从名师点拨中提取近义词集合，避免抽为干扰项 */
+function extractSynonymsFromNote(usageNote: string | null | undefined): Set<string> {
+  const result = new Set<string>();
+  if (!usageNote) return result;
+  const m = usageNote.match(/近义\s*[:：]\s*([^；;\n]+)/);
+  if (!m) return result;
+  for (const part of m[1].split(/[,，、/]/)) {
+    const clean = part.trim().toLowerCase();
+    if (clean) result.add(clean);
+  }
+  return result;
+}
+
+/** 挑选中文释义干扰项（优先同词性，尽量排除近义词） */
+function pickMeaningDistractors(
+  targetWord: VocabWord,
+  allWords: VocabWord[],
+  needed: number
+): string[] {
+  const correct = targetWord.meaning;
+  const synonyms = extractSynonymsFromNote(targetWord.usage_note);
+  const targetPos = extractPosTag(correct);
+  const pool = allWords.filter((w) => {
+    if (w.id === targetWord.id || w.meaning === correct) return false;
+    if (synonyms.has(w.word.trim().toLowerCase())) return false;
+    return true;
+  });
+  const samePos = targetPos
+    ? shuffleArray(pool.filter((w) => extractPosTag(w.meaning) === targetPos))
+    : [];
+  const others = shuffleArray(pool.filter((w) => !targetPos || extractPosTag(w.meaning) !== targetPos));
+
+  const distractors: string[] = [];
+  const seen = new Set<string>([correct]);
+  for (const w of [...samePos, ...others]) {
+    if (!seen.has(w.meaning)) {
+      seen.add(w.meaning);
+      distractors.push(w.meaning);
+      if (distractors.length >= needed) break;
+    }
+  }
+  return distractors;
+}
+
+/** 挑选英文干扰项（优先同词性 + 同分类，保证不与正确答案及近义词冲突） */
 function pickEnglishDistractors(
   targetWord: VocabWord,
   correctOption: string,
@@ -174,6 +263,7 @@ function pickEnglishDistractors(
     targetWord.word.trim().toLowerCase(),
     correctOption.trim().toLowerCase(),
   ]);
+  const synonyms = extractSynonymsFromNote(targetWord.usage_note);
 
   for (const d of preset) {
     const clean = d.trim();
@@ -185,7 +275,9 @@ function pickEnglishDistractors(
   }
 
   const targetPos = extractPosTag(targetWord.meaning);
-  const pool = allWords.filter((w) => w.id !== targetWord.id);
+  const pool = allWords.filter(
+    (w) => w.id !== targetWord.id && !synonyms.has(w.word.trim().toLowerCase())
+  );
   const samePos = targetPos
     ? shuffleArray(pool.filter((w) => extractPosTag(w.meaning) === targetPos))
     : [];
@@ -202,7 +294,11 @@ function pickEnglishDistractors(
   return result;
 }
 
-/** 构造语境选词填空题（Context Quiz） */
+/**
+ * 构造语境辨析题（Context Quiz）：
+ * - 白名单精编题（exq[type='context']）：英文挖空选英文（唯一解）
+ * - 未审核例句：改为「句中高亮目标词 → 选语境中文义」，彻底规避多解/词形冲突/冠词泄密
+ */
 export function buildContextQuestion(
   word: VocabWord,
   allWords: VocabWord[]
@@ -215,6 +311,7 @@ export function buildContextQuestion(
     if (distractors.length < 1) return null;
     return {
       mode: 'context_quiz',
+      subType: 'cloze_word',
       sentence: custom.sentence.replace(/_{2,}/g, '______'),
       cn: custom.cn ?? word.example_cn ?? null,
       options: shuffleArray([optionCorrect, ...distractors]),
@@ -224,20 +321,23 @@ export function buildContextQuestion(
     };
   }
 
-  const cloze = tryClozeExample(word.example_en, word.word, word.word_forms);
+  const rawExample = word.example_en?.split(/\s*=\s*/)[0]?.trim() ?? '';
+  if (!rawExample) return null;
+
+  const cloze = tryClozeExample(rawExample, word.word, word.word_forms);
   if (!cloze) return null;
 
-  // 选项统一用词典原形（若句中本身出现的是变形，选项仍用词典原形以考“语境辨析”且不靠词形猜出答案）
-  const optionCorrect = word.word.trim();
-  const distractors = pickEnglishDistractors(word, optionCorrect, allWords, 3);
+  const distractors = pickMeaningDistractors(word, allWords, 3);
   if (distractors.length < 1) return null;
 
   return {
     mode: 'context_quiz',
-    sentence: cloze.sentence,
+    subType: 'highlight_meaning',
+    sentence: rawExample,
+    highlightToken: cloze.matchedToken,
     cn: word.example_cn ?? null,
-    options: shuffleArray([optionCorrect, ...distractors]),
-    correctAnswer: optionCorrect,
+    options: shuffleArray([word.meaning, ...distractors]),
+    correctAnswer: word.meaning,
     fillDisplay: cloze.matchedToken,
     isInflected: cloze.isInflected,
     explanation: word.usage_note ?? undefined,
@@ -306,10 +406,13 @@ export function buildTransformQuestion(word: VocabWord): TransformQuestion | nul
     };
   }
 
-  // 其次：从 example_en 中匹配 word_forms（变形词）自动生成中考风格“用所给词的适当形式填空”
-  if (word.word_forms && word.word_forms.length > 0) {
-    const cloze = tryClozeExample(word.example_en, word.word, word.word_forms);
-    if (cloze && cloze.isInflected) {
+  // 其次：过滤非词形标签（美式拼写/英式拼写/同义/全称/abbr.），只对真正的词形变化出题
+  const validForms = (word.word_forms ?? []).filter(isMorphologicalWordForm);
+  if (validForms.length > 0) {
+    const cloze = tryClozeExample(word.example_en, word.word, validForms);
+    // 仅当例句命中变形且不存在同词族多词连坐双挖空时，才出句中“用所给词适当形式填空”
+    if (cloze && cloze.isInflected && (cloze.distinctMatchCount ?? 1) === 1) {
+      const displayLabel = cloze.matchedForm ? formatWordFormLabel(cloze.matchedForm.label) : '';
       return {
         mode: 'transform',
         subType: 'transform',
@@ -318,22 +421,23 @@ export function buildTransformQuestion(word: VocabWord): TransformQuestion | nul
         prompt: word.word,
         answer: isProperNoun(word.word) ? cloze.matchedToken : cloze.matchedToken.toLowerCase(),
         explanation: cloze.matchedForm
-          ? `${word.word} → ${cloze.matchedForm.form}（${cloze.matchedForm.label}${cloze.matchedForm.cn ? `：${cloze.matchedForm.cn}` : ''}）`
+          ? `${word.word} → ${cloze.matchedForm.form}（${displayLabel}${cloze.matchedForm.cn ? `：${cloze.matchedForm.cn}` : ''}）`
           : `${word.word} → ${cloze.matchedToken}`,
       };
     }
 
-    // 再次：直接基于 word_forms 出词形转换卡
-    const wf = word.word_forms.find((f) => f.form.toLowerCase() !== word.word.toLowerCase()) ?? word.word_forms[0];
+    // 再次：直接基于词形转换表出单卡（标签统一中文化）
+    const wf = validForms.find((f) => f.form.toLowerCase() !== word.word.toLowerCase()) ?? validForms[0];
     if (wf) {
+      const displayLabel = formatWordFormLabel(wf.label);
       return {
         mode: 'transform',
         subType: 'transform',
-        sentence: `写出 "${word.word}" 的【${wf.label}】形式：______`,
+        sentence: `写出 "${word.word}" 的【${displayLabel}】形式：______`,
         cn: wf.cn ?? word.meaning,
-        prompt: `${word.word} → ${wf.label}`,
+        prompt: `${word.word} → ${displayLabel}`,
         answer: isProperNoun(wf.form) ? wf.form : wf.form.toLowerCase(),
-        explanation: `${word.word} → ${wf.form}（${wf.label}${wf.cn ? `：${wf.cn}` : ''}）`,
+        explanation: `${word.word} → ${wf.form}（${displayLabel}${wf.cn ? `：${wf.cn}` : ''}）`,
       };
     }
   }
@@ -344,22 +448,7 @@ export function buildTransformQuestion(word: VocabWord): TransformQuestion | nul
 /** 构造英选汉识义选择题 */
 export function buildMeaningQuizQuestion(word: VocabWord, allWords: VocabWord[]): QuizQuestion {
   const correct = word.meaning;
-  const targetPos = extractPosTag(word.meaning);
-  const pool = allWords.filter((w) => w.id !== word.id && w.meaning !== correct);
-  const samePos = targetPos
-    ? shuffleArray(pool.filter((w) => extractPosTag(w.meaning) === targetPos))
-    : [];
-  const others = shuffleArray(pool.filter((w) => !targetPos || extractPosTag(w.meaning) !== targetPos));
-
-  const distractors: string[] = [];
-  const seen = new Set<string>([correct]);
-  for (const w of [...samePos, ...others]) {
-    if (!seen.has(w.meaning)) {
-      seen.add(w.meaning);
-      distractors.push(w.meaning);
-      if (distractors.length >= 3) break;
-    }
-  }
+  const distractors = pickMeaningDistractors(word, allWords, 3);
 
   return {
     mode: 'quiz',
@@ -406,7 +495,7 @@ export function planWordStudySteps(
     }
     if (hasContext) {
       return {
-        studySteps: isNewWord ? ['learn', 'quiz', 'context_quiz'] : ['context_quiz'],
+        studySteps: isNewWord ? ['learn', 'context_quiz'] : ['context_quiz'],
         penaltyMode: 'context_quiz',
         penaltyTarget: cfg.penaltyTarget, // 2
       };
