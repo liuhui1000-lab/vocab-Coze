@@ -25,7 +25,7 @@
         "cn": "昨天会议结束后，他离开上海去了北京。",
         "answer": "after",
         "distractors": ["in", "since", "until"],
-        "explanation": "after 接过去时间点或过去时态从句，表示「在……之后」；in + 时间段常用于一般将来时。"
+        "explanation": "after 接过去时间点或从句，表示「在……之后」；in + 时间段在一般将来时中表「……之后」（过去时中表「在……之内」）。"
       }
     ]
   },
@@ -51,8 +51,8 @@
     "exercises": [
       {
         "type": "context",
-        "sentence": "She lives ______ in a big house, but she never feels lonely because of her friends.",
-        "cn": "她一个人住在一栋大房子里，但因为有朋友，她从不感到孤独。",
+        "sentence": "She lives ______ in a big house, but her friends visit her every weekend.",
+        "cn": "她一个人住在一栋大房子里，但她的朋友每个周末都来看她。",
         "answer": "alone",
         "distractors": ["lonely", "along", "only"],
         "explanation": "alone 强调客观上「独自、单独」；lonely 强调主观心理上「孤独、寂寞」。"
@@ -126,11 +126,11 @@
     "exercises": [
       {
         "type": "context",
-        "sentence": "This pair of shoes is too small. Could you please show me ______ pair?",
-        "cn": "这双鞋太小了。能再给我拿另一双看看吗？",
+        "sentence": "This pair of shoes is too small. We have several pairs here. Could you please show me ______ pair?",
+        "cn": "这双鞋太小了。我们这里还有好几双。能再给我拿另一双看看吗？",
         "answer": "another",
         "distractors": ["the other", "others", "the others"],
-        "explanation": "another 指三者或以上不确定范围内的「又一、另一」；the other 指两者中的另一个。"
+        "explanation": "题干明确有多双（several pairs），表示三者及以上不确定范围内的「又一、另一」用 another；the other 指两者中的另一个。"
       }
     ]
   },
@@ -141,8 +141,8 @@
     "exercises": [
       {
         "type": "context",
-        "sentence": "There isn't ______ milk left in the fridge. Let's buy some.",
-        "cn": "冰箱里一点牛奶也没剩了。我们去买一些吧。",
+        "sentence": "There isn't ______ milk left in the fridge.",
+        "cn": "冰箱里一点牛奶也没剩了。",
         "answer": "any",
         "distractors": ["some", "many", "few"],
         "explanation": "否定句中表示「一些」常用 any；some 多用于肯定句及表请求、建议的疑问句。"
@@ -234,8 +234,8 @@
         "sentence": "May I ______ your English dictionary for a moment? I left mine at home.",
         "cn": "我可以借用一下你的英语词典吗？我把我的忘在家里了。",
         "answer": "borrow",
-        "distractors": ["lend", "keep", "return"],
-        "explanation": "borrow 表示主语「借入」；lend 表示「借出」；keep 用于表示「借多长时间」（延续性）。"
+        "distractors": ["lend", "lending", "return"],
+        "explanation": "borrow 表示主语「借入」；lend 表示「借出」；keep 表示持续保有，不用于此处短暂借入请求。"
       }
     ]
   },
@@ -250,7 +250,7 @@
         "cn": "她非常努力，但她还是没通过驾照考试。",
         "answer": "but",
         "distractors": ["however", "so", "or"],
-        "explanation": "but 是并列连词，连接两个分句且其后不加逗号；however 是副词，前后通常需要逗号隔开。"
+        "explanation": "but 是并列连词，连接两个分句（其后通常不加逗号）；however 是副词，前后常需逗号隔开。"
       }
     ]
   },
@@ -339,7 +339,7 @@
         "sentence": "You can do many things to protect the earth. ______, you can take the bus instead of driving.",
         "cn": "你可以做很多事情来保护地球。例如，你可以乘公交车而不是开车。",
         "answer": "For example",
-        "distractors": ["such as", "instead of", "because of"],
+        "distractors": ["such as", "as a result", "because of"],
         "explanation": "for example 后常用逗号并接完整句子；such as 后接名词/短语，不接句子。"
       }
     ]
@@ -396,11 +396,11 @@
     "exercises": [
       {
         "type": "context",
-        "sentence": "My family ______ watching TV together in the living room now.",
-        "cn": "我的家人此刻正在客厅里一起看电视。",
+        "sentence": "My family ______ all watching TV together in the living room now.",
+        "cn": "我的家人此刻都在客厅里一起看电视。",
         "answer": "are",
         "distractors": ["is", "was", "were"],
-        "explanation": "family 强调整体时谓语用单数；强调「家庭成员」（如一起看电视）且有 now 时谓语用复数 are。"
+        "explanation": "句中有 all 与 now，明确强调「家庭成员」正在进行动作；中考/教材规则中 family 强调成员时谓语用复数 are。"
       }
     ]
   },
