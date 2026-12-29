@@ -1399,27 +1399,62 @@ export function VocabAppContent() {
     nextCard(currentSessionWords, currentQueue);
   };
 
-  // 键盘回车快捷键：学习卡页或答对后，按 Enter 直接进入下一题 / 下一页（跳过 IME 组合输入与连按重复）
+  // 键盘快捷键：
+  // 1) 学习卡页或答对后，按 Enter 直接进入下一题 / 下一页
+  // 2) 选择题（释义选择 / 语境辨义 / 语境选词）未作答时，按 1/2/3/4 快速选择对应选项
   const handleNextRef = useRef(handleNext);
   handleNextRef.current = handleNext;
+  const handleQuizAnswerRef = useRef(handleQuizAnswer);
+  handleQuizAnswerRef.current = handleQuizAnswer;
+  const handleContextAnswerRef = useRef(handleContextAnswer);
+  handleContextAnswerRef.current = handleContextAnswer;
+  const currentQuestionRef = useRef(currentQuestion);
+  currentQuestionRef.current = currentQuestion;
+  const stepFeedbackRef = useRef(stepFeedback);
+  stepFeedbackRef.current = stepFeedback;
+
   useEffect(() => {
     if (currentView !== 'study') return;
-    const canAdvanceByEnter = mode === 'learn' || Boolean(stepFeedback?.correct);
-    if (!canAdvanceByEnter) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Enter' || e.repeat || e.isComposing) return;
+      if (e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (tag === 'BUTTON' && !(target as HTMLButtonElement).disabled) return;
-      e.preventDefault();
-      handleNextRef.current();
+
+      const fb = stepFeedbackRef.current;
+      const q = currentQuestionRef.current;
+
+      // 数字键 1–4：选择未作答的选择题选项
+      if (!fb && (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4')) {
+        if (q && (q.mode === 'quiz' || q.mode === 'context_quiz')) {
+          const idx = Number(e.key) - 1;
+          const opt = q.options[idx];
+          if (opt !== undefined) {
+            e.preventDefault();
+            if (q.mode === 'quiz') {
+              handleQuizAnswerRef.current(opt);
+            } else {
+              handleContextAnswerRef.current(opt);
+            }
+          }
+        }
+        return;
+      }
+
+      // 回车键：学习卡页或答对后进入下一题 / 下一页
+      if (e.key === 'Enter') {
+        const canAdvanceByEnter = mode === 'learn' || Boolean(fb?.correct);
+        if (!canAdvanceByEnter) return;
+        if (tag === 'BUTTON' && !(target as HTMLButtonElement).disabled) return;
+        e.preventDefault();
+        handleNextRef.current();
+      }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentView, mode, stepFeedback?.correct]);
+  }, [currentView, mode]);
 
   const toggleSemester = (id: number) => {
     setSelectedSemesterIds(prev => 
@@ -1881,11 +1916,16 @@ export function VocabAppContent() {
                           key={idx}
                           onClick={() => handleQuizAnswer(opt)}
                           disabled={answered}
-                          className={`${cls} ${answered ? 'cursor-default' : ''}`}
+                          className={`${cls} ${answered ? 'cursor-default' : ''} flex items-center gap-2`}
                         >
-                          {opt}
-                          {answered && optCorrect && <span className="ml-2 text-green-600 text-xs">✓ 正确</span>}
-                          {answered && optSelected && !optCorrect && <span className="ml-2 text-red-500 text-xs">✗ 你的选择</span>}
+                          <span className="hidden sm:inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-indigo-200 bg-white/80 text-[11px] font-medium text-indigo-400">
+                            {idx + 1}
+                          </span>
+                          <span className="flex-1 min-w-0">
+                            {opt}
+                            {answered && optCorrect && <span className="ml-2 text-green-600 text-xs">✓ 正确</span>}
+                            {answered && optSelected && !optCorrect && <span className="ml-2 text-red-500 text-xs">✗ 你的选择</span>}
+                          </span>
                         </button>
                       );
                     })}

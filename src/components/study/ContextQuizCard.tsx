@@ -126,11 +126,16 @@ export function ContextQuizCard({ question, selectedOption, onSelect, word }: Co
               type="button"
               disabled={answered}
               onClick={() => onSelect(opt)}
-              className={`${cls} ${answered ? 'cursor-default' : ''}`}
+              className={`${cls} ${answered ? 'cursor-default' : ''} flex items-center gap-2`}
             >
-              {opt}
-              {answered && optCorrect && <span className="ml-2 text-green-600 text-xs">✓ 正确</span>}
-              {answered && optSelected && !optCorrect && <span className="ml-2 text-red-500 text-xs">✗ 你的选择</span>}
+              <span className="hidden sm:inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-indigo-200 bg-white/80 text-[11px] font-medium text-indigo-400">
+                {idx + 1}
+              </span>
+              <span className="flex-1 min-w-0">
+                {opt}
+                {answered && optCorrect && <span className="ml-2 text-green-600 text-xs">✓ 正确</span>}
+                {answered && optSelected && !optCorrect && <span className="ml-2 text-red-500 text-xs">✗ 你的选择</span>}
+              </span>
             </button>
           );
         })}
