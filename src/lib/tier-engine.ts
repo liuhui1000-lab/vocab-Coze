@@ -23,6 +23,7 @@ export interface ContextQuizQuestion {
   options: string[];       // 4 个英文词/短语选项（统一词典形态，避免句首大写泄密）
   correctAnswer: string;   // 匹配 options 中的正确项
   fillDisplay: string;     // 作答后回填到空格里的精确形态（如句首大写或过去式）
+  isInflected?: boolean;   // 空格处是否为词形变化（提示学生选对应原形词）
   explanation?: string;
 }
 
@@ -113,6 +114,9 @@ export function tryClozeExample(
   if (!exampleEn || !exampleEn.trim()) return null;
   if (/\.{2,}/.test(word)) return null;
 
+  // 0) 遇到同义改写句（如 "A = B"）只取第一句作为题干，避免第二句直接泄露答案
+  const sourceSentence = exampleEn.split(/\s*=\s*/)[0].trim() || exampleEn.trim();
+
   // 1) 优先尝试显式录入的 word_forms（且不同于原词）+ 原词及规则变形
   const formMap = new Map<string, WordForm>();
   const candidates: string[] = [];
@@ -133,13 +137,15 @@ export function tryClozeExample(
 
   for (const cand of uniqueSorted) {
     const re = new RegExp(`(?<![A-Za-z])${escapeRegExp(cand)}(?![A-Za-z])`, 'i');
-    const match = exampleEn.match(re);
+    const match = sourceSentence.match(re);
     if (match && match.index !== undefined) {
       const matchedToken = match[0];
-      const sentence =
-        exampleEn.slice(0, match.index) +
-        '______' +
-        exampleEn.slice(match.index + matchedToken.length);
+      // 全局替换所有匹配出现（防止复合句/同句复现泄露答案）
+      const globalRe = new RegExp(
+        `(?<![A-Za-z])(?:${uniqueSorted.map(escapeRegExp).join('|')})(?![A-Za-z])`,
+        'gi'
+      );
+      const sentence = sourceSentence.replace(globalRe, '______');
       const matchedForm = formMap.get(matchedToken.toLowerCase());
       const isInflected = matchedToken.toLowerCase() !== word.trim().toLowerCase();
       return { sentence, matchedToken, matchedForm, isInflected };
@@ -233,6 +239,7 @@ export function buildContextQuestion(
     options: shuffleArray([optionCorrect, ...distractors]),
     correctAnswer: optionCorrect,
     fillDisplay: cloze.matchedToken,
+    isInflected: cloze.isInflected,
     explanation: word.usage_note ?? undefined,
   };
 }

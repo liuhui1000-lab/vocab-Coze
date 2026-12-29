@@ -46,6 +46,11 @@ export function ContextQuizCard({ question, selectedOption, onSelect, word }: Co
             </span>
           ))}
         </div>
+        {!answered && question.isInflected && (
+          <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-amber-100/80 px-2.5 py-0.5 text-[11px] font-medium text-amber-700">
+            提示：空格处为词形变化，请选择对应的单词原形
+          </div>
+        )}
         {answered && question.cn && (
           <div className="text-indigo-500 text-sm mt-2">{question.cn}</div>
         )}

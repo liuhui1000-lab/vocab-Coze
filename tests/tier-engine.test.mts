@@ -302,6 +302,33 @@ test('分离短语 "put...down" 安全返回 null 并优雅降级', () => {
   assert.deepEqual(plan.studySteps, ['learn', 'quiz'], '无法挖空时应降级为普通识义题');
 });
 
+test('同义改写句与重复出现目标词：截断 = 后句并全局挖空不泄答案', () => {
+  const res = tryClozeExample(
+    "I haven't decided which ferry I shall take to Hong Kong Island. = I haven't decided which ferry to take to Hong Kong Island.",
+    'ferry'
+  );
+  assert.ok(res);
+  assert.ok(!res.sentence.includes('='), '不应保留 = 后的改写句');
+  assert.ok(!/ferry/i.test(res.sentence), '题干中不得泄露目标词 ferry');
+
+  const multi = tryClozeExample('We always say "Merry Christmas" to each other at Christmas.', 'Christmas');
+  assert.ok(multi);
+  assert.ok(!/christmas/i.test(multi.sentence), '重复出现的目标词必须全部挖空');
+});
+
+test('buildContextQuestion：句中命中变形词时标记 isInflected=true', () => {
+  const word = mk(101, 'cycle', 'v. 骑自行车', {
+    tier: 'mid',
+    example_en: 'He always practises cycling with other cyclists.',
+    word_forms: [{ form: 'cycling', label: '动名词' }],
+  });
+  const q = buildContextQuestion(word, POOL);
+  assert.ok(q);
+  assert.equal(q.isInflected, true);
+  assert.equal(q.correctAnswer, 'cycle');
+  assert.equal(q.fillDisplay, 'cycling');
+});
+
 test('buildMeaningQuizQuestion：正确释义在选项中且干扰项互不重复', () => {
   const word = mk(100, 'separate', 'v. 分开');
   const q = buildMeaningQuizQuestion(word, POOL);
