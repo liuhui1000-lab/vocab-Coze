@@ -1566,6 +1566,7 @@ export function VocabAppContent() {
     const word = currentWordRef.current;
     if (!word || mode !== 'learn' || isForcedReview) return;
     if (word.semester_id !== PRIMARY_FAST_PASS_SEMESTER_ID || !word.isNewThisSession) return;
+    if (normalizeTier(word.tier) !== 'high') return; // 快筛仅服务四会词；sid12 将来混入 mid/low 时不顶掉其新词间隔
     const spellIdx = word.studySteps.indexOf('spell');
     if (spellIdx < 0) return;
 
@@ -2232,6 +2233,7 @@ export function VocabAppContent() {
               !isForcedReview &&
               currentWord.semester_id === PRIMARY_FAST_PASS_SEMESTER_ID &&
               currentWord.isNewThisSession &&
+              normalizeTier(currentWord.tier) === 'high' &&
               currentWord.studySteps.includes('spell');
             if (canFastPass) {
               return (
