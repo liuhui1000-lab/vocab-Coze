@@ -762,6 +762,14 @@ test('calculateNextReview：low 新词 interval=4（high/mid 为 3）', () => {
   assert.equal(fallback.interval, 3);
 });
 
+test('calculateNextReview：快筛 override=14 仅对新词一次通过生效，惩罚毕业仍为 1 天', () => {
+  const fastPass = calculateNextReview(true, 25, 0, true, 0, false, 'high', 14);
+  const penalty = calculateNextReview(true, 25, 0, true, 0, true, 'high', 14);
+
+  assert.equal(fastPass.interval, 14);
+  assert.equal(penalty.interval, 1);
+});
+
 test('calculateNextReview：惩罚完成时 low 扣 ef-1（high/mid 扣 ef-2）', () => {
   const lowPenalty = calculateNextReview(true, 25, 3, false, 0, true, 'low');
   assert.equal(lowPenalty.ef, 24, 'low 档惩罚仅扣 1 点 EF');

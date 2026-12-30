@@ -62,7 +62,8 @@ export function calculateNextReview(
   isNewWord: boolean = false,
   failureCount: number = 0, // 历史保留形参（当前算法未直接使用，勿删以保签名兼容）
   justFinishedPenalty: boolean = false,
-  tier: WordTier = 'high'
+  tier: WordTier = 'high',
+  newWordIntervalOverride?: number
 ): { ef: number; interval: number; nextReview: string } {
   const cfg = TIER_CONFIG[tier] ?? TIER_CONFIG.high;
   let ef = currentEf;
@@ -75,7 +76,7 @@ export function calculateNextReview(
     } else {
       ef = Math.min(25, ef + cfg.correctEfDelta);
       if (isNewWord) {
-        interval = cfg.newWordInterval; // high/mid: 3, low: 4
+        interval = newWordIntervalOverride ?? cfg.newWordInterval; // 快筛一次过传 14 天；常规 high/mid: 3, low: 4
       } else {
         interval = Math.ceil(Math.max(1, interval) * (ef / 10));
       }

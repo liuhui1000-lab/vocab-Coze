@@ -79,6 +79,10 @@ function displayName(username: string): string {
   return username?.startsWith(ANON_PREFIX) ? '访客' : username;
 }
 
+// 小学分类专属「已会，直接默写」快筛常量
+const PRIMARY_FAST_PASS_SEMESTER_ID = 12;
+const PRIMARY_FAST_PASS_INTERVAL_DAYS = 14;
+
 export function VocabAppContent() {
   // User state
   const [username, setUsername] = useState('');
@@ -324,6 +328,7 @@ export function VocabAppContent() {
   // 答错订正与防盲猜状态
   const sessionWrongCountRef = useRef<Map<number, number>>(new Map());
   const needsReviewSetRef = useRef<Set<number>>(new Set());
+  const fastPassWordIdsRef = useRef<Set<number>>(new Set());
   const [isForcedReview, setIsForcedReview] = useState(false);
   const [wrongResolved, setWrongResolved] = useState(false);
   const [wrongCooldownLeft, setWrongCooldownLeft] = useState(0);
@@ -995,6 +1000,7 @@ export function VocabAppContent() {
     // 重置本轮答错次数与强制复盘队列
     sessionWrongCountRef.current = new Map();
     needsReviewSetRef.current = new Set();
+    fastPassWordIdsRef.current = new Set();
     setIsForcedReview(false);
     setWrongResolved(false);
     setWrongCooldownLeft(0);
@@ -1070,6 +1076,8 @@ export function VocabAppContent() {
     // 记录本轮该词答错次数，>= 2 次时排入下次出现前的识记复盘
     let nextWrongCount = sessionWrongCountRef.current.get(word.id) ?? 0;
     if (!isCorrect) {
+      // 快筛词一旦默写出错，立即取消快筛资格，回归正常 high 流程
+      fastPassWordIdsRef.current.delete(word.id);
       nextWrongCount += 1;
       sessionWrongCountRef.current.set(word.id, nextWrongCount);
       if (nextWrongCount >= 2) {
@@ -1245,6 +1253,11 @@ export function VocabAppContent() {
       }
     }
     
+    const isFastPassSuccess =
+      success &&
+      !justFinishedPenalty &&
+      isNewWord &&
+      fastPassWordIdsRef.current.has(word.id);
     const { ef, interval, nextReview } = calculateNextReview(
       success, 
       currentEf, 
@@ -1252,8 +1265,10 @@ export function VocabAppContent() {
       isNewWord,
       currentFailureCount,
       justFinishedPenalty,
-      normalizeTier(word.tier)
+      normalizeTier(word.tier),
+      isFastPassSuccess ? PRIMARY_FAST_PASS_INTERVAL_DAYS : undefined
     );
+    fastPassWordIdsRef.current.delete(word.id);
     
     // HTML: w.state = success ? 'review' : 'learning'
     const newState = success ? 'review' : 'learning' as 'review' | 'learning';
@@ -1545,6 +1560,41 @@ export function VocabAppContent() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [currentView, mode]);
+
+  // 小学新词快筛：跳过选择题直接进入默写（一次拼对则首次复习间隔设为 14 天）
+  const handleFastPassToSpell = () => {
+    const word = currentWordRef.current;
+    if (!word || mode !== 'learn' || isForcedReview) return;
+    if (word.semester_id !== PRIMARY_FAST_PASS_SEMESTER_ID || !word.isNewThisSession) return;
+    const spellIdx = word.studySteps.indexOf('spell');
+    if (spellIdx < 0) return;
+
+    fastPassWordIdsRef.current.add(word.id);
+    const updated: SessionWord = {
+      ...word,
+      stepIndex: spellIdx,
+      tempStep: 1,
+    };
+
+    const applyUpdated = (list: SessionWord[]) =>
+      list.map(w => (w.id === updated.id ? updated : w));
+
+    const updatedSessionWords = applyUpdated(sessionWordsRef.current);
+    setSessionWords(updatedSessionWords);
+    sessionWordsRef.current = updatedSessionWords;
+
+    const updatedQueue = applyUpdated(queueRef.current);
+    setQueue(updatedQueue);
+    queueRef.current = updatedQueue;
+
+    setCurrentWord(updated);
+    currentWordRef.current = updated;
+    setStepFeedback(null);
+    setWrongResolved(false);
+    setWrongCooldownLeft(0);
+    setMode('spell');
+    setCurrentQuestion(generateStepQuestion(updated, 'spell', allWords));
+  };
 
   const toggleSemester = (id: number) => {
     setSelectedSemesterIds(prev => 
@@ -2177,14 +2227,41 @@ export function VocabAppContent() {
                 : '⚠️ 再错 1 次将退回识记卡重学'}
             </div>
           )}
-          {mode === 'learn' && (
-            <button
-              onClick={handleNext}
-              className="w-full py-3 bg-indigo-600 text-white rounded-xl font-semibold cursor-pointer hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-sm"
-            >
-              {isForcedReview ? '看懂了，继续测试 →' : '记住了，去测试 →'}
-            </button>
-          )}
+          {mode === 'learn' && (() => {
+            const canFastPass =
+              !isForcedReview &&
+              currentWord.semester_id === PRIMARY_FAST_PASS_SEMESTER_ID &&
+              currentWord.isNewThisSession &&
+              currentWord.studySteps.includes('spell');
+            if (canFastPass) {
+              return (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleFastPassToSpell}
+                    className="w-full py-3 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl font-semibold cursor-pointer hover:bg-indigo-100 active:scale-[0.98] transition-all text-sm"
+                  >
+                    已会，直接默写
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleNext}
+                    className="w-full py-3 bg-indigo-600 text-white rounded-xl font-semibold cursor-pointer hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-sm text-sm"
+                  >
+                    去测试 →
+                  </button>
+                </div>
+              );
+            }
+            return (
+              <button
+                onClick={handleNext}
+                className="w-full py-3 bg-indigo-600 text-white rounded-xl font-semibold cursor-pointer hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-sm"
+              >
+                {isForcedReview ? '看懂了，继续测试 →' : '记住了，去测试 →'}
+              </button>
+            );
+          })()}
           {isInputMode && !stepFeedback && (
             <button
               onClick={handleInputSubmit}
